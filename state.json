@@ -1,5 +1,5 @@
 {
-  "last_update_id": 534829885,
+  "last_update_id": 534829887,
   "next_id": 3,
   "products": [
     {
@@ -8,14 +8,14 @@
       "search_query": "TEFAL Ingenio UnlimitedOne 6X 12 Parça",
       "trendyol_id": "852687560",
       "target_price": null,
-      "reference_price": 16499.001,
-      "lowest_price": 9414.0,
-      "last_price": 9414.0,
-      "last_store": "Hepsiburada",
-      "last_url": "https://www.hepsiburada.com/tefal-ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-pm-HBC0000P8LXJE",
+      "reference_price": 6173.0291,
+      "lowest_price": 6173.0291,
+      "last_price": 6173.0291,
+      "last_store": "Akakçe",
+      "last_url": "https://www.akakce.com/tencere/en-ucuz-tefal-ingenio-1x-simple-cook-buyuk-ve-tencere-seti-12-parca-2100125537-fiyati,1845354252.html",
       "coupon_keywords": "tefal, ingenio, unlimitedone, tava",
       "fail_count": 0,
-      "updated_at": "2026-12-05T23:12:46.470551+00:00",
+      "updated_at": "2026-12-05T23:26:41.340881+00:00",
       "uid": "61978a08bb1b",
       "extra_urls": [
         "https://www.trendyol.com/tefal/ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-p-852687560"
@@ -33,7 +33,7 @@
     {
       "id": 2,
       "original_url": "https://www.trendyol.com/philips/8000-serisi-aqua-kablosuz-dik-supurge-360-emis-led-baslik-80-dk-ya-kadar-kullanim-xc8156-10-p-1177879161",
-      "canonical_name": "Philips 8000 Serisi Aqua Kablosuz Dik Süpürge 360",
+      "canonical_name": "Philips XC8156/10",
       "search_query": "Philips XC8156/10",
       "must_have": [
         "XC8156/10"
@@ -43,11 +43,11 @@
       "ai_note": "",
       "trendyol_id": "1177879161",
       "target_price": null,
-      "reference_price": 3600.002,
-      "lowest_price": 2871.0,
-      "last_price": 2871.0,
-      "last_store": "Hepsiburada",
-      "last_url": "https://www.hepsiburada.com/philips-aqua-8000-serisi-xc8156-10-islak-kuru-sarjli-dikey-supurge-pm-HBC0000GZSGHL",
+      "reference_price": 18951.5159,
+      "lowest_price": 18951.5159,
+      "last_price": 18951.5159,
+      "last_store": "Akakçe",
+      "last_url": "https://www.akakce.com/dikey-supurge/en-ucuz-philips-aqua-8000-serisi-xc8156-10-islak-kuru-sarjli-fiyati,1625882963.html",
       "coupon_keywords": "philips, xc8156, süpürge",
       "fail_count": 0,
       "uid": "6f0abe5dc82d",
@@ -60,7 +60,7 @@
         "Philips XC8156 10"
       ],
       "queries_optimized": true,
-      "updated_at": "2026-12-05T23:12:51.827974+00:00"
+      "updated_at": "2026-12-05T23:26:46.760200+00:00"
     }
   ],
   "seen_coupons": [
@@ -92,5 +92,6 @@
     "e69ffad3ab00df70ba94d4ad7ba4faa27f01874e971dd42f99f19a98d6feb8eb"
   ],
   "ai_offer_cache": {},
-  "ai_cache_version": "v3"
+  "ai_cache_version": "v4",
+  "price_schema_version": 2
 }
