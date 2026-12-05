@@ -1,3 +1,5 @@
+import calendar
+import email.utils
 import hashlib
 import json
 import os
@@ -16,6 +18,8 @@ TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
 ALLOWED_CHAT_ID = int(os.environ["ALLOWED_CHAT_ID"])
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL_OVERRIDE = os.getenv("GEMINI_MODEL", "").strip()
+MAX_COUPON_AGE_HOURS = float(os.getenv("MAX_COUPON_AGE_HOURS", "2"))
+MAX_COUPON_AGE_SECONDS = int(MAX_COUPON_AGE_HOURS * 3600)
 
 GEMINI_MODELS = [
     m for m in [GEMINI_MODEL_OVERRIDE, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
@@ -70,11 +74,28 @@ BAD_SLUGS = {
     "uyelik", "sepet", "home", "index", "tr", "en", "trendyol", "hepsiburada", "",
 }
 
-NEGATIVE_KEYWORDS = {
-    "filtre", "hepa", "başlık", "baslik", "batarya", "pil", "şarj", "sarj",
-    "adaptör", "adaptor", "fırça", "firca", "boru", "hortum", "yedek",
-    "uyumlu", "kılıf", "kilif", "askı", "aski", "stand", "torba", "bez", "mop ped",
-}
+# Aksesuar / yedek parca ayirici ifadeler ('şarjlı', 'torbasız', 'filtreli', 'LED başlık' gibi gercek urunleri ASLA elemez)
+ACCESSORY_PHRASES = (
+    "uyumlu", "yedek parça", "yedek parca", "yedek filtre", "yedek bez",
+    "yedek başlık", "yedek baslik", "yedek batarya", "yedek pil", "yedek fırça",
+    "yedek firca", "yedek hortum", "yedek boru", "yedek mop", "yedek ped",
+    "filtre seti", "filtre paketi", "filtresi", "hepa filtre", "motor filtresi",
+    "şarj aleti", "sarj aleti", "şarj cihazı", "sarj cihazi", "şarj adaptörü",
+    "sarj adaptoru", "şarj kablosu", "sarj kablosu", "güç adaptörü", "guc adaptoru",
+    "mop bezi", "mop pedi", "mop ped", "paspas bezi", "mikrofiber bez",
+    "toz torbası", "toz torbasi", "süpürge torbası", "supurge torbasi",
+    "süpürge başlığı", "supurge basligi", "süpürge hortumu", "supurge hortumu",
+    "fırça rulosu", "firca rulosu", "rulo fırça", "rulo firca",
+    "duvar askısı", "duvar askisi", "askı aparatı", "aski aparati",
+    "toz haznesi", "su haznesi", "su tankı", "su tanki", "koruyucu kılıf",
+    "koruyucu kilif", "silikon kılıf", "silikon kilif", "için filtre", "icin filtre",
+    "için başlık", "icin baslik", "için batarya", "icin batarya", "için adaptör",
+    "için bez", "icin bez", "için mop", "icin mop",
+)
+
+ACCESSORY_STANDALONE_WORDS = (
+    "adaptör", "adaptor", "kılıf", "kilif", "yedek", "aparat", "aparatı", "aparati",
+)
 
 UNIT_SUFFIXES = {
     "w", "watt", "kw", "v", "volt", "a", "mah", "ah", "ml", "lt", "l",
@@ -98,6 +119,16 @@ MARKETING_NOISE_PATTERNS = [
     r"\b(?:ayakta\s+durabilen|kendi\s+kendine\s+\w+|ıslak\s+kuru\s+temizlik\s+özelliği\s+ile\s+kullanım\s+kolaylığı)\b",
     r"\b(?:kullanım\s+kolaylığı|kullanim\s+kolayligi|yüksek\s+kalite|yuksek\s+kalite|orijinal\s+ürün|orijinal\s+urun|garantili|hediyeli|fırsat|firsat|kampanyalı|kampanyali|özel\s+fiyat|ozel\s+fiyat|indirimli|yeni\s+nesil|profesyonel|ergonomik|sessiz\s+çalışma|yapışmaz|yapismaz|indüksiyon\s+uyumlu|dayanıklı|dayanikli)\b",
 ]
+
+GENERIC_PRODUCT_WORDS = {
+    "büyük", "buyuk", "küçük", "kucuk", "tava", "tencere", "seti", "set",
+    "takımı", "takimi", "süpürge", "supurge", "dik", "dikey", "kablosuz",
+    "şarjlı", "sarjli", "makinesi", "makine", "robot", "çay", "cay",
+    "kahve", "blender", "mixer", "mikser", "ütü", "utu", "çamaşır", "camasir",
+    "bulaşık", "bulasik", "buzdolabı", "buzdolabi", "fırın", "firin",
+    "serisi", "seri", "yeni", "siyah", "beyaz", "gri", "mavi", "kırmızı",
+    "kirmizi", "inox", "çelik", "celik", "parça", "parca", "adet",
+}
 
 COUPON_STOPWORDS = {
     "serisi", "seri", "kablosuz", "kadar", "kullanım", "kullanim", "emiş",
@@ -151,10 +182,7 @@ def save_state(state: dict) -> None:
 
 
 def reindex_products(state: dict) -> list[tuple[int, int, str]]:
-    """
-    Takip listesindeki bosluklari kapatir ve urunleri 1, 2, 3... diye siralar.
-    Donus: [(eski_id, yeni_id, urun_adi), ...]
-    """
+    """Bosluklari kapatir ve urunleri 1, 2, 3... diye siralar."""
     changes = []
     for new_id, prod in enumerate(state.get("products", []), start=1):
         old_id = prod.get("id")
@@ -219,15 +247,24 @@ def parse_turkish_price(price_text) -> float | None:
 
 
 def is_accessory(title: str, query: str) -> bool:
+    """
+    Sadece gercek aksesuar/yedek parca ilanlarini eler (kelime siniri kontroluyle).
+    'Şarjlı', 'Toz Torbasız', 'HEPA Filtreli', 'LED Başlık', 'Standlı' gibi asil urun ozelliklerini ASLA elemez.
+    """
     t_low, q_low = title.lower(), query.lower()
-    return any(w in t_low and w not in q_low for w in NEGATIVE_KEYWORDS)
+
+    for phrase in ACCESSORY_PHRASES:
+        if phrase not in q_low and re.search(rf"(?<![a-zğüşöçı]){re.escape(phrase)}(?![a-zğüşöçı])", t_low):
+            return True
+
+    for word in ACCESSORY_STANDALONE_WORDS:
+        if word not in q_low and re.search(rf"(?<![a-zğüşöçı]){re.escape(word)}(?![a-zğüşöçı])", t_low):
+            return True
+
+    return False
 
 
 def extract_model_codes(text: str) -> list[str]:
-    """
-    Metnin icinden gercek urun model kodlarini yakalar.
-    Orn: XC8156/10, 8156/10, 1711H, EP5447/90, SM-S928B, WH-1000XM5, 11142.
-    """
     if not text:
         return []
 
@@ -258,7 +295,6 @@ def extract_model_codes(text: str) -> list[str]:
         for idx, tok in enumerate(tokens):
             if re.fullmatch(r"\d{4,6}", tok):
                 if tok.endswith("000") and len(tok) == 4:
-                    # '8000 serisi' gibi yuvarlak seri numaralarini tek basina SKU sayma
                     continue
                 next_w = tokens[idx + 1].lower() if idx + 1 < len(tokens) else ""
                 if next_w in NUMERIC_STOP_NEXT_WORDS:
@@ -270,6 +306,28 @@ def extract_model_codes(text: str) -> list[str]:
     return found
 
 
+def extract_spec_tags(text: str) -> set[str]:
+    """Ayirt edici set/kapasite etiketlerini cikarir (orn: '12 parca', '256 gb', '6x', '11 kg')."""
+    tags = set()
+    if not text:
+        return tags
+    low = text.lower().replace("parça", "parca")
+    for m in re.finditer(r"\b(\d+)\s*(parca|gb|tb|kg|lt|ml|cm|mm|w)\b", low):
+        tags.add(f"{m.group(1)}{m.group(2)}")
+    for m in re.finditer(r"\b(\d+x)\b", low):
+        tags.add(m.group(1))
+    return tags
+
+
+def extract_core_series_tokens(text: str) -> set[str]:
+    """Marka ve seri adini temsil eden ayirt edici kelimeleri cikarir (jenerik kategori kelimelerini atar)."""
+    if not text:
+        return set()
+    cleaned = strip_marketing_fluff(text).lower()
+    raw_tokens = re.findall(r"[a-z0-9ğüşöçı]+", cleaned)
+    return {t for t in raw_tokens if len(t) >= 2 and t not in GENERIC_PRODUCT_WORDS and not t.isdigit()}
+
+
 def _canonical_model_signature(code: str) -> tuple[str, str]:
     parts = re.split(r"[/-]", code.lower())
     base = re.sub(r"[^a-z0-9]", "", parts[0])
@@ -278,7 +336,6 @@ def _canonical_model_signature(code: str) -> tuple[str, str]:
 
 
 def _numeric_core(code_base: str) -> str:
-    """'xc8156' -> '8156' (4+ haneli sayisal cekirdek)."""
     m = re.search(r"(\d{4,6})", code_base)
     return m.group(1) if m else ""
 
@@ -296,10 +353,6 @@ def matches_brand(title: str, query: str) -> bool:
 
 
 def matches_model_tokens(title: str, query: str) -> bool:
-    """
-    Saticilar bazen 'Philips XC8156/10' yerine harf onekini atip 'Philips 8156/10' veya 'Philips 8156' yazabilir.
-    4+ haneli sayisal cekirdek (8156) tutuyorsa ve farkli bir onek/alt kod (/01 vs /10) catismasi yoksa kabul eder.
-    """
     title_low = title.lower()
     compact = re.sub(r"[^a-z0-9]", "", title_low)
 
@@ -316,7 +369,6 @@ def matches_model_tokens(title: str, query: str) -> bool:
             if base and base in compact:
                 matched_base = True
             elif num_core and re.search(rf"(?<!\d){re.escape(num_core)}(?!\d)", title_low):
-                # Baska harf onekiyle catisiyor mu bak (orn. aranan XC8156, baslikta FC8156 varsa reddet)
                 m_pref = re.search(rf"([a-z]{{1,4}}){re.escape(num_core)}", title_low)
                 q_pref = re.match(r"([a-z]+)", base)
                 if m_pref and q_pref and m_pref.group(1) != q_pref.group(1):
@@ -326,7 +378,6 @@ def matches_model_tokens(title: str, query: str) -> bool:
             if not matched_base:
                 return False
 
-            # /10 gibi alt kod varsa ve baslikta baska bir alt kod (/01, /02) geciyorsa ele
             if suffix:
                 anchor = base if (base and base in title_low) else (num_core or base)
                 if anchor:
@@ -358,7 +409,6 @@ def is_gibberish_query(text: str) -> bool:
 
 
 def strip_marketing_fluff(text: str) -> str:
-    """'360 derece', '80 dk'ya kadar kullanim', 'ayakta durabilen', 'LED baslik' gibi dolgu metinleri temizler."""
     s = text or ""
     for pat in MARKETING_NOISE_PATTERNS:
         s = re.sub(pat, " ", s, flags=re.IGNORECASE)
@@ -394,10 +444,25 @@ def clean_product_title(raw_title: str) -> str:
     return s
 
 
+def _preserve_spec_when_truncating(text: str, max_words: int) -> str:
+    """Metni kisaltirken sondaki '12 Parça', '256 GB' gibi kritik set/kapasite bilgisini korur."""
+    words = text.split()
+    if len(words) <= max_words:
+        return text
+    m_spec = re.search(r"\b(\d+\s*(?:parça|parca|gb|tb|lt|kg|cm))\b", text, flags=re.IGNORECASE)
+    short = " ".join(words[:max_words])
+    if m_spec and m_spec.group(1).lower() not in short.lower():
+        # Spec'i sigdirmak icin sondan gereksiz jenerik kelimeleri at
+        base_words = words[: max(2, max_words - 2)]
+        short = f"{' '.join(base_words)} {m_spec.group(1)}"
+    return re.sub(r"\s+", " ", short).strip()
+
+
 def generate_compact_search_queries(primary_query: str, extra_queries: list[str] | None = None, brand_hint: str = "") -> list[str]:
     """
-    Bir urun icin hem tam model kodlu hem harf oneksiz/slashsiz kisa, pazarlama kelimesiz arama listesi uretir.
+    Bir urun icin kisa, pazarlama kelimesiz, set/kapasite bilgisini koruyan arama listesi uretir.
     Orn: 'Philips XC8156/10' -> ['Philips XC8156/10', 'Philips XC8156', 'Philips 8156/10', 'Philips 8156']
+    Orn: 'TEFAL Ingenio UnlimitedOne 6X Büyük Tava Tencere Seti 12 Parça' -> ['TEFAL Ingenio UnlimitedOne 6X 12 Parça', ...]
     """
     variants = []
 
@@ -407,7 +472,6 @@ def generate_compact_search_queries(primary_query: str, extra_queries: list[str]
         v = re.sub(r"\s+", " ", v).strip()
         if not v or is_gibberish_query(v):
             return
-        # Cok uzun aciklama cumlesiyse en fazla 6 kelimeye indir (model kodu varsa onu koru)
         words = v.split()
         if len(words) > 6:
             codes = extract_model_codes(v)
@@ -415,17 +479,15 @@ def generate_compact_search_queries(primary_query: str, extra_queries: list[str]
             if codes and b:
                 v = f"{b} {codes[0]}"
             else:
-                v = " ".join(words[:6])
+                v = _preserve_spec_when_truncating(v, 6)
         low_existing = {x.lower() for x in variants}
         if v.lower() not in low_existing:
             variants.append(v)
 
-    # 1) Oncelikle AI'dan veya kullanicidan gelen temiz sorgulari ekle
     add(primary_query)
     for q in (extra_queries or []):
         add(q)
 
-    # 2) Model kodu turetme: Philips XC8156/10 -> Philips XC8156, Philips 8156/10, Philips 8156
     seed_text = " ".join([primary_query] + list(extra_queries or []))
     codes = extract_model_codes(seed_text)
     brand = brand_hint.strip() if brand_hint else ""
@@ -437,7 +499,6 @@ def generate_compact_search_queries(primary_query: str, extra_queries: list[str]
         code = codes[0]
         base, suffix = _canonical_model_signature(code)
         num_core = _numeric_core(base)
-        # Tam kod -> harf onekli ana kod -> harf oneksiz sayisal varyantlar -> bosluklu varyant
         add(f"{brand} {code}")
         if "/" in code:
             add(f"{brand} {code.split('/')[0]}")
@@ -450,22 +511,17 @@ def generate_compact_search_queries(primary_query: str, extra_queries: list[str]
         if "/" in code:
             add(f"{brand} {code.replace('/', ' ')}")
     else:
-        # Model kodu olmayan urunlerde parca/kapasite koruyan kisa varyant
-        words = strip_marketing_fluff(primary_query).split()
+        stripped = strip_marketing_fluff(primary_query)
+        short_spec = _preserve_spec_when_truncating(stripped, 6)
+        add(short_spec)
+        words = stripped.split()
         if len(words) > 4:
-            short_q = " ".join(words[:4])
-            m_piece = re.search(r"\b(\d+\s*(?:parça|parca|gb|tb|lt|kg|cm))\b", primary_query, flags=re.IGNORECASE)
-            if m_piece and m_piece.group(1).lower() not in short_q.lower():
-                short_q = f"{short_q} {m_piece.group(1)}"
-            add(short_q)
+            add(_preserve_spec_when_truncating(stripped, 5))
 
     return variants[:5]
 
 
 def build_smart_query(title: str, extra_text: str = "") -> tuple[str, str, list[str]]:
-    """
-    Donus: (ana_kisa_sorgu, kupon_kelimeleri, arama_sorgu_listesi)
-    """
     cleaned_title = clean_product_title(title)
     cleaned_extra = clean_product_title(extra_text)
     combined = f"{cleaned_title} {cleaned_extra}".strip()
@@ -485,8 +541,7 @@ def build_smart_query(title: str, extra_text: str = "") -> tuple[str, str, list[
         query = f"{brand} {primary_code}" if primary_code.lower() != brand.lower() else primary_code
     else:
         stripped = strip_marketing_fluff(cleaned_title or cleaned_extra)
-        tokens = stripped.split()
-        query = " ".join(tokens[:6]) if len(tokens) >= 2 else stripped
+        query = _preserve_spec_when_truncating(stripped, 6)
 
     search_queries = generate_compact_search_queries(query, brand_hint=brand)
 
@@ -528,6 +583,64 @@ def clean_share_text(text: str, raw_url: str) -> str:
     for pat in noise_patterns:
         cleaned = re.sub(pat, " ", cleaned, flags=re.IGNORECASE)
     return clean_product_title(cleaned)
+
+
+# ---------- Zaman / Tazelik Kontrolu (En Fazla 2 Saatlik Kuponlar) ----------
+
+def parse_iso_utc(dt_str: str) -> datetime | None:
+    if not dt_str:
+        return None
+    try:
+        s = dt_str.strip().replace("Z", "+00:00")
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def parse_feed_entry_utc(entry) -> datetime | None:
+    for attr in ("published_parsed", "updated_parsed", "created_parsed"):
+        ts = entry.get(attr)
+        if ts:
+            try:
+                return datetime.fromtimestamp(calendar.timegm(ts), tz=timezone.utc)
+            except Exception:
+                pass
+    for attr in ("published", "updated", "created"):
+        raw = entry.get(attr)
+        if raw:
+            try:
+                dt = email.utils.parsedate_to_datetime(raw)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.astimezone(timezone.utc)
+            except Exception:
+                dt = parse_iso_utc(raw)
+                if dt:
+                    return dt
+    return None
+
+
+def is_fresh_coupon(published_utc: datetime | None, now_utc: datetime | None = None) -> tuple[bool, str]:
+    """
+    Sadece en fazla MAX_COUPON_AGE_SECONDS (varsayilan 2 saat) eski paylasimlari kabul eder.
+    Tarihi okunamayan eski/belirsiz paylasimlari reddeder.
+    """
+    if published_utc is None:
+        return False, ""
+    now = now_utc or datetime.now(timezone.utc)
+    age_sec = (now - published_utc).total_seconds()
+    # Saat kaymasi icin -5 dk tolerans, ust sinir kesin MAX_COUPON_AGE_SECONDS (2 saat)
+    if age_sec < -300 or age_sec > MAX_COUPON_AGE_SECONDS:
+        return False, ""
+    mins = max(1, int(age_sec // 60))
+    if mins < 60:
+        return True, f"{mins} dk önce"
+    hours = mins // 60
+    rem = mins % 60
+    return True, (f"{hours} sa {rem} dk önce" if rem else f"{hours} sa önce")
 
 
 # ---------- Yapay Zeka Katmani (Google Gemini Ucretsiz API) ----------
@@ -586,10 +699,6 @@ def call_gemini_json(prompt: str, temperature: float = 0.1) -> dict | None:
 
 
 def ai_parse_product(title: str, description: str, url: str, user_text: str) -> dict | None:
-    """
-    Link ve uzun aciklamadan pazarlama sozcuklerini tamamen ayiklar;
-    kisa ve keskin arama sorgulari listesi (orn: ['Philips XC8156/10', 'Philips XC8156', 'Philips 8156/10', 'Philips 8156']) uretir.
-    """
     if not GEMINI_API_KEY:
         return None
     if not any((title, description, user_text)):
@@ -605,12 +714,12 @@ def ai_parse_product(title: str, description: str, url: str, user_text: str) -> 
         f"Açıklama: {description}\n"
         f"Kullanıcı mesajı: {user_text}\n\n"
         "KESİN KURALLAR:\n"
-        "1. search_query: EN KISA VE NET ana arama metni olsun (en fazla 2-4 kelime, SIFIR pazarlama sıfatı!). "
-        "Örnek: 'Philips XC8156/10', 'Arçelik 11142', 'Homend 1711H', 'Tefal Ingenio UnlimitedOne 12 Parça'.\n"
+        "1. search_query: EN KISA VE NET ana arama metni olsun (en fazla 2-5 kelime, SIFIR pazarlama sıfatı!). "
+        "Örnek: 'Philips XC8156/10', 'Arçelik 11142', 'Homend 1711H', 'Tefal Ingenio UnlimitedOne 6X 12 Parça'.\n"
         "2. search_queries: Akakçe ve Trendyol'da farklı satıcıların yazdığı kısaltmaları yakalamak için 3-4 adet KISA arama sorgusu listesi üret. "
         "Örnek: Philips XC8156/10 için ['Philips XC8156/10', 'Philips XC8156', 'Philips 8156/10', 'Philips 8156']. "
         "Hiçbirinde uzun açıklama cümlesi olmasın!\n"
-        "3. canonical_name: Kullanıcının Telegram'da göreceği temiz, kısa ama net ürün adı (örn. 'Philips 8000 Serisi Aqua Plus XC8156/10 Dikey Süpürge').\n"
+        "3. canonical_name: Kullanıcının Telegram'da göreceği temiz, kısa ama net ürün adı (en fazla 8 kelime, örn. 'Philips 8000 Serisi Aqua Plus XC8156/10 Dikey Süpürge').\n"
         "4. must_have: Eşleşen ilanda mutlaka bulunması gereken 1-3 kritik belirteç (örn. ['Philips', '8156', '10']).\n"
         "5. avoid: Karışabilecek yanlış modeller, farklı parça sayıları veya aksesuarlar (maks 4 öğe).\n"
         "6. coupon_keywords: Kupon taraması için 4-6 adet küçük harfli Türkçe kelime (marka, model kodu, sayısal kod, kategori; virgülle ayrılmış).\n"
@@ -636,10 +745,6 @@ def ai_parse_product(title: str, description: str, url: str, user_text: str) -> 
 
 
 def optimize_existing_products(state: dict) -> list[str]:
-    """
-    Daha once uzun aciklamali sorguyla kaydedilmis urunleri (state.json icindekiler)
-    tek seferlik otomatik olarak kisa/coklu arama sorgularina yukseltir.
-    """
     updates = []
     for p in state.get("products", []):
         if p.get("queries_optimized") and p.get("search_queries"):
@@ -670,13 +775,100 @@ def optimize_existing_products(state: dict) -> list[str]:
             if old_q.lower() != new_q.lower():
                 updates.append(
                     f"• #{p['id']} sorgusu sadeleştirildi:\n"
-                    f"  Eski: {old_q[:55]}\n"
                     f"  Yeni: {' | '.join(p['search_queries'][:4])}"
                 )
         else:
             p["queries_optimized"] = True
 
     return updates
+
+
+# ---------- Ciftleme Algilama ve Otomatik Birlestirme ----------
+
+def _all_urls_of_product(p: dict) -> set[str]:
+    urls = [p.get("original_url", ""), p.get("last_url", ""), p.get("trendyol_url", "")]
+    urls.extend(p.get("extra_urls") or [])
+    return {normalize_url_for_compare(u) for u in urls if normalize_url_for_compare(u)}
+
+
+def products_match_by_rules(info_a: dict, prod_b: dict) -> bool:
+    """
+    Iki urunun birebir ayni urun olup olmadigini kural tabanli kontrol eder.
+    Hem yeni urun eklerken hem de state.json icindeki mevcut ciftleri temizlerken kullanilir.
+    """
+    # 1) Ortak URL (original_url, extra_urls veya ayni urun sayfasi last_url)
+    urls_a = {normalize_url_for_compare(u) for u in [
+        info_a.get("final_url", ""),
+        info_a.get("original_url", ""),
+        info_a.get("last_url", ""),
+        *list(info_a.get("extra_urls") or []),
+    ] if normalize_url_for_compare(u)}
+    urls_b = _all_urls_of_product(prod_b)
+    if urls_a and urls_b and (urls_a & urls_b):
+        return True
+
+    # 2) Ayni Trendyol urun ID'si
+    ty_a = info_a.get("trendyol_id")
+    ty_b = prod_b.get("trendyol_id")
+    if ty_a and ty_b and str(ty_a) == str(ty_b):
+        return True
+
+    q_a = (info_a.get("search_query") or "").strip()
+    q_b = (prod_b.get("search_query") or "").strip()
+    cn_a = (info_a.get("canonical_name") or "").strip()
+    cn_b = (prod_b.get("canonical_name") or "").strip()
+    full_a = f"{q_a} {cn_a}".strip()
+    full_b = f"{q_b} {cn_b}".strip()
+
+    # 3) Ayni sadeleştirilmiş arama sorgusu
+    comp_a = re.sub(r"[^a-z0-9ğüşöçı]", "", q_a.lower())
+    comp_b = re.sub(r"[^a-z0-9ğüşöçı]", "", q_b.lower())
+    if comp_a and comp_b and len(comp_a) >= 6 and comp_a == comp_b:
+        return True
+
+    brand_a = extract_brand_word(q_a or cn_a)
+    brand_b = extract_brand_word(q_b or cn_b)
+    if not brand_a or not brand_b or brand_a != brand_b:
+        return False
+
+    # 4) Ayni marka + ayni model kodu (orn: Philips XC8156/10 == Philips 8156/10)
+    codes_a = [_canonical_model_signature(c) for c in extract_model_codes(full_a)]
+    codes_b = [_canonical_model_signature(c) for c in extract_model_codes(full_b)]
+    if codes_a and codes_b:
+        for na, sa in codes_a:
+            na_num = _numeric_core(na)
+            for nb, sb in codes_b:
+                nb_num = _numeric_core(nb)
+                same_base = (na and na == nb) or (na_num and na_num == nb_num)
+                if same_base:
+                    if sa and sb and sa != sb:
+                        return False
+                    return True
+        # Ikisinde de farkli model kodu varsa kesin farkli urundur (orn. XC8156 vs XC8057)
+        return False
+
+    # 5) Model kodu olmayan urunler (orn: Tefal Ingenio UnlimitedOne 6X 12 Parca):
+    # Ayni marka + catismayan set/kapasite etiketleri + yuksek cekirdek seri kelime ortusmesi
+    specs_a = extract_spec_tags(full_a)
+    specs_b = extract_spec_tags(full_b)
+    # Farkli parca sayisi / GB / kg varsa asla birlestirme (orn. 6 Parca vs 12 Parca)
+    for unit in ("parca", "gb", "tb", "kg", "lt", "cm"):
+        ua = {s for s in specs_a if s.endswith(unit)}
+        ub = {s for s in specs_b if s.endswith(unit)}
+        if ua and ub and ua != ub:
+            return False
+
+    toks_a = extract_core_series_tokens(full_a)
+    toks_b = extract_core_series_tokens(full_b)
+    if toks_a and toks_b:
+        common = toks_a & toks_b
+        smaller = min(len(toks_a), len(toks_b))
+        # En az 2 ortak seri kelimesi (marka + seri, orn. tefal + ingenio + unlimitedone) ve %75+ kapsama
+        if len(common) >= 2 and (len(common) / smaller) >= 0.75:
+            # Eger ikisinde de parca/kapasite varsa tutuyor olmali (yukarida kontrol edildi)
+            return True
+
+    return False
 
 
 def ai_find_duplicate_product(new_info: dict, existing_products: list[dict]) -> int | None:
@@ -696,7 +888,7 @@ def ai_find_duplicate_product(new_info: dict, existing_products: list[dict]) -> 
         "canonical_name": new_info.get("canonical_name") or new_info.get("search_query"),
         "search_query": new_info.get("search_query"),
         "must_have": new_info.get("must_have") or [],
-        "url": (new_info.get("final_url") or "")[:120],
+        "url": (new_info.get("final_url") or new_info.get("original_url") or "")[:120],
     }
 
     prompt = (
@@ -723,45 +915,9 @@ def find_duplicate_product(state: dict, info: dict) -> dict | None:
     if not products:
         return None
 
-    new_url_norm = normalize_url_for_compare(info.get("final_url", ""))
-    new_ty_id = info.get("trendyol_id")
-    new_query = (info.get("search_query") or "").strip()
-    new_q_compact = re.sub(r"[^a-z0-9ğüşöçı]", "", new_query.lower())
-    new_brand = extract_brand_word(new_query or info.get("canonical_name", ""))
-    new_codes = [
-        _canonical_model_signature(c)
-        for c in extract_model_codes(f"{new_query} {info.get('canonical_name', '')}")
-    ]
-
     for p in products:
-        if new_url_norm:
-            existing_urls = [p.get("original_url", "")] + list(p.get("extra_urls") or [])
-            if any(normalize_url_for_compare(u) == new_url_norm for u in existing_urls if u):
-                return p
-
-        if new_ty_id and p.get("trendyol_id") and str(p["trendyol_id"]) == str(new_ty_id):
+        if products_match_by_rules(info, p):
             return p
-
-        p_query = (p.get("search_query") or "").strip()
-        p_q_compact = re.sub(r"[^a-z0-9ğüşöçı]", "", p_query.lower())
-        if new_q_compact and p_q_compact and len(new_q_compact) >= 6 and new_q_compact == p_q_compact:
-            return p
-
-        p_brand = extract_brand_word(p_query or p.get("canonical_name", ""))
-        if new_brand and p_brand and new_brand == p_brand and new_codes:
-            p_codes = [
-                _canonical_model_signature(c)
-                for c in extract_model_codes(f"{p_query} {p.get('canonical_name', '')}")
-            ]
-            for nb, ns in new_codes:
-                nb_num = _numeric_core(nb)
-                for pb, ps in p_codes:
-                    pb_num = _numeric_core(pb)
-                    same_base = (nb and nb == pb) or (nb_num and nb_num == pb_num)
-                    if same_base:
-                        if ns and ps and ns != ps:
-                            continue
-                        return p
 
     ai_match_id = ai_find_duplicate_product(info, products)
     if ai_match_id is not None:
@@ -772,35 +928,46 @@ def find_duplicate_product(state: dict, info: dict) -> dict | None:
     return None
 
 
-def merge_into_existing_product(existing: dict, info: dict, target_price: float | None) -> list[str]:
+def merge_into_existing_product(existing: dict, info: dict, target_price: float | None, mark_merged: bool = True) -> list[str]:
     notes = []
 
-    new_url = info.get("final_url", "")
-    new_url_norm = normalize_url_for_compare(new_url)
-    if new_url and is_product_page_url(new_url):
-        existing_urls = [existing.get("original_url", "")] + list(existing.get("extra_urls") or [])
-        existing_norms = {normalize_url_for_compare(u) for u in existing_urls if u}
-        if new_url_norm and new_url_norm not in existing_norms:
+    urls_to_add = [info.get("final_url", ""), info.get("original_url", "")]
+    urls_to_add.extend(info.get("extra_urls") or [])
+    existing_urls = [existing.get("original_url", "")] + list(existing.get("extra_urls") or [])
+    existing_norms = {normalize_url_for_compare(u) for u in existing_urls if u}
+
+    for new_url in urls_to_add:
+        new_url_norm = normalize_url_for_compare(new_url)
+        if new_url and is_product_page_url(new_url) and new_url_norm and new_url_norm not in existing_norms:
             if not is_product_page_url(existing.get("original_url", "")):
                 existing["original_url"] = new_url
             else:
                 existing.setdefault("extra_urls", []).append(new_url)
-            notes.append("yeni mağaza linki eklendi")
+            existing_norms.add(new_url_norm)
+            if "yeni mağaza linki eklendi" not in notes:
+                notes.append("yeni mağaza linki eklendi")
 
     if info.get("trendyol_id"):
         if not existing.get("trendyol_id"):
             existing["trendyol_id"] = info["trendyol_id"]
-            if new_url and "trendyol.com" in new_url.lower():
-                existing["trendyol_url"] = new_url
+            ty_cand = info.get("trendyol_url") or info.get("final_url") or info.get("original_url") or ""
+            if ty_cand and "trendyol.com" in ty_cand.lower():
+                existing["trendyol_url"] = ty_cand
             notes.append("Trendyol kupon takibi bağlandı")
-        elif new_url and "trendyol.com" in new_url.lower() and not existing.get("trendyol_url"):
-            existing["trendyol_url"] = new_url
 
     if target_price is not None:
         existing["target_price"] = target_price
         notes.append(f"hedef fiyat {fmt_tl(target_price)} yapıldı")
 
-    # Arama sorgularini birlestir ve kisa tut
+    # Fiyat gecmisini kaybetme (daha dusuk bilinen fiyati koru)
+    if info.get("lowest_price") is not None:
+        cur_low = existing.get("lowest_price")
+        existing["lowest_price"] = min(cur_low, info["lowest_price"]) if cur_low is not None else info["lowest_price"]
+    if existing.get("last_price") is None and info.get("last_price") is not None:
+        existing["last_price"] = info["last_price"]
+        existing["last_store"] = info.get("last_store")
+        existing["last_url"] = info.get("last_url")
+
     merged_sq = generate_compact_search_queries(
         existing.get("search_query") or info.get("search_query", ""),
         list(existing.get("search_queries") or []) + list(info.get("search_queries") or []),
@@ -811,7 +978,7 @@ def merge_into_existing_product(existing: dict, info: dict, target_price: float 
         existing["queries_optimized"] = True
 
     old_kws = [k.strip().lower() for k in (existing.get("coupon_keywords") or "").split(",") if k.strip()]
-    new_kws = [k.strip().lower() for k in (info.get("keywords") or "").split(",") if k.strip()]
+    new_kws = [k.strip().lower() for k in (info.get("keywords") or info.get("coupon_keywords") or "").split(",") if k.strip()]
     merged_kws = list(dict.fromkeys(old_kws + new_kws))[:8]
     if merged_kws:
         existing["coupon_keywords"] = ", ".join(merged_kws)
@@ -821,22 +988,96 @@ def merge_into_existing_product(existing: dict, info: dict, target_price: float 
     if not existing.get("avoid") and info.get("avoid"):
         existing["avoid"] = info["avoid"]
 
+    # Daha temiz/kisa ama anlamli canonical_name varsa koru
     new_cname = info.get("canonical_name") or ""
     old_cname = existing.get("canonical_name") or ""
-    if len(new_cname) > len(old_cname) and not is_gibberish_query(new_cname):
+    if not old_cname and new_cname:
         existing["canonical_name"] = new_cname
 
-    existing["just_merged"] = True
-    existing["merge_notes"] = notes or ["mevcut kayıt korundu, güncel fiyatlar kontrol edildi"]
-    return existing["merge_notes"]
+    if mark_merged:
+        existing["just_merged"] = True
+        existing["merge_notes"] = notes or ["mevcut kayıt korundu, güncel fiyatlar kontrol edildi"]
+    return notes or ["mevcut kayıt korundu"]
 
+
+def deduplicate_existing_products(state: dict) -> list[str]:
+    """
+    state.json icinde onceden birikmis cift urunleri (orn. #2+#3 Philips veya #1+#4 Tefal)
+    otomatik olarak tek kayitta birlestirir.
+    """
+    products = state.get("products", [])
+    if len(products) < 2:
+        return []
+
+    kept = []
+    merge_reports = []
+
+    for prod in products:
+        matched_target = None
+        for kp in kept:
+            if products_match_by_rules(prod, kp):
+                matched_target = kp
+                break
+
+        if matched_target is None and GEMINI_API_KEY and kept:
+            mid = ai_find_duplicate_product(prod, kept)
+            if mid is not None:
+                for kp in kept:
+                    if kp["id"] == mid:
+                        matched_target = kp
+                        break
+
+        if matched_target is not None:
+            merge_into_existing_product(
+                matched_target,
+                prod,
+                prod.get("target_price") if matched_target.get("target_price") is None else None,
+                mark_merged=False,
+            )
+            name = matched_target.get("canonical_name") or matched_target.get("search_query")
+            merge_reports.append(f"• #{prod['id']} → #{matched_target['id']} ile birleştirildi ({name[:48]})")
+        else:
+            kept.append(prod)
+
+    if len(kept) != len(products):
+        state["products"] = kept
+
+    return merge_reports
+
+
+# ---------- AI Ilan Dogrulama (Aksesuar Korumali Havuz) ----------
 
 def _offer_cache_key(prod: dict, offer: dict) -> str:
     sig = f"{prod.get('canonical_name') or prod.get('search_query')}|{prod.get('must_have')}|{offer['store']}|{offer['title']}"
     return hashlib.sha256(sig.lower().encode()).hexdigest()[:24]
 
 
-def ai_verify_offers(prod: dict, candidates: list[dict], state: dict) -> tuple[list[dict], list[dict], list[dict]]:
+def _select_ai_candidate_pool(prod: dict, candidates: list[dict], primary_q: str) -> list[dict]:
+    """
+    ONEMLI: Aksesuar/yedek parca ilanlari ucuz oldugu icin fiyata gore siralamada en uste cikip
+    gercek urunleri AI havuzunun disina itmesin diye:
+    1) Aksesuar ilanlarini bastan eler.
+    2) Model kodunu tutturan ilanlara oncelik verir (ilk 12 slot).
+    3) Kalan slotlara (en fazla 4) olasi alternatif ihtimalleri ekler.
+    """
+    non_acc = [o for o in candidates if not is_accessory(o["title"], primary_q)]
+    if not non_acc:
+        return candidates[:8]
+
+    strong = []
+    other = []
+    for o in non_acc:
+        if matches_model_tokens(o["title"], primary_q):
+            strong.append(o)
+        else:
+            other.append(o)
+
+    strong.sort(key=lambda x: x["price"])
+    other.sort(key=lambda x: x["price"])
+    return strong[:12] + other[:4]
+
+
+def ai_verify_offers(prod: dict, candidates: list[dict], state: dict, primary_q: str) -> tuple[list[dict], list[dict], list[dict]]:
     if not GEMINI_API_KEY or not candidates:
         return [], [], []
 
@@ -844,7 +1085,7 @@ def ai_verify_offers(prod: dict, candidates: list[dict], state: dict) -> tuple[l
     to_check = []
     cached_results = {}
 
-    pool = candidates[:15]
+    pool = _select_ai_candidate_pool(prod, candidates, primary_q)
     for idx, o in enumerate(pool):
         ckey = _offer_cache_key(prod, o)
         if ckey in cache:
@@ -1249,8 +1490,10 @@ def _parse_akakce_html(html: str, query: str, ref_price: float | None, strict_fi
         price = parse_turkish_price(price_tag.get_text(" ", strip=True))
         if not price:
             continue
+        if is_accessory(title, query):
+            continue
         if strict_filter:
-            if is_accessory(title, query) or not matches_model_tokens(title, query):
+            if not matches_model_tokens(title, query):
                 continue
             if ref_price and price < ref_price * 0.45:
                 continue
@@ -1311,17 +1554,15 @@ def _parse_direct_page_html(html: str, url: str) -> list[dict]:
 
 
 def get_product_search_queries(prod: dict) -> list[str]:
-    """Urune ait kisa, pazarlama kelimesiz arama sorgularini dondurur."""
     base_q = (prod.get("search_query") or "").strip()
     saved = list(prod.get("search_queries") or [])
     return generate_compact_search_queries(base_q, saved)
 
 
-# ---------- 1. Katman: Hizli Tarayicilar (Coklu Kisa Sorgu Birlestirme) ----------
+# ---------- 1. Katman: Hizli Tarayicilar ----------
 
 def scan_akakce(session: cffi_requests.Session, queries: list[str], primary_q: str, ref_price: float | None, strict_filter: bool = True) -> list[dict]:
     collected = []
-    # Ilk 4 kisa varyantin hepsinden sonuclari topla (orn: 'Philips XC8156/10', 'Philips XC8156', 'Philips 8156/10', 'Philips 8156')
     for q in queries[:4]:
         try:
             url = f"https://www.akakce.com/arama/?q={quote_plus(q)}"
@@ -1330,7 +1571,6 @@ def scan_akakce(session: cffi_requests.Session, queries: list[str], primary_q: s
                 collected.extend(_parse_akakce_html(resp.text, primary_q, ref_price, strict_filter=strict_filter))
         except Exception:
             pass
-    # Ilk 3 sorgudan hic sonuc gelmediyse kalan yedek varyantlari dene (orn: 'Philips 8156')
     if not collected and len(queries) > 4:
         for q in queries[4:]:
             try:
@@ -1346,41 +1586,51 @@ def scan_akakce(session: cffi_requests.Session, queries: list[str], primary_q: s
     return collected
 
 
+def _fetch_trendyol_sr(session: cffi_requests.Session, q: str, primary_q: str, ref_price: float | None, strict_filter: bool, sort_param: str = "") -> list[dict]:
+    offers = []
+    try:
+        sst = f"&sst={sort_param}" if sort_param else ""
+        url = (
+            "https://public.trendyol.com/discovery-web-searchgw-service/v2/api/infinite-scroll/sr"
+            f"?q={quote_plus(q)}{sst}&pi=1&storefrontId=1&culture=tr-TR"
+        )
+        resp = session.get(url, timeout=15, headers=TR_HEADERS, cookies=TR_COOKIES)
+        if resp.status_code != 200:
+            return []
+        for item in resp.json().get("result", {}).get("products", [])[:24]:
+            title = f"{item.get('brand', {}).get('name', '')} {item.get('name', '')}".strip()
+            price_obj = item.get("price", {})
+            price = parse_turkish_price(price_obj.get("discountedPrice") or price_obj.get("sellingPrice"))
+            if not price or is_accessory(title, primary_q):
+                continue
+            if strict_filter:
+                if not matches_model_tokens(title, primary_q):
+                    continue
+                if ref_price and price < ref_price * 0.45:
+                    continue
+            else:
+                if not matches_brand(title, primary_q):
+                    continue
+                if ref_price and price < ref_price * 0.30:
+                    continue
+            item_url = item.get("url", "")
+            link = f"https://www.trendyol.com{item_url}" if item_url.startswith("/") else item_url
+            offers.append({"store": "Trendyol", "title": title, "price": price, "link": link})
+    except Exception:
+        pass
+    return offers
+
+
 def scan_trendyol_search(session: cffi_requests.Session, queries: list[str], primary_q: str, ref_price: float | None, strict_filter: bool = True) -> list[dict]:
     collected = []
     for idx, q in enumerate(queries[:4]):
-        # Ilk 3 sorgudan sonuclari topla; 4. sorguyu sadece sonuc azsa calistir
         if idx >= 3 and len(collected) >= 3:
             break
-        try:
-            url = (
-                "https://public.trendyol.com/discovery-web-searchgw-service/v2/api/infinite-scroll/sr"
-                f"?q={quote_plus(q)}&sst=PRICE_BY_ASC&pi=1&storefrontId=1&culture=tr-TR"
-            )
-            resp = session.get(url, timeout=15, headers=TR_HEADERS, cookies=TR_COOKIES)
-            if resp.status_code != 200:
-                continue
-            for item in resp.json().get("result", {}).get("products", [])[:20]:
-                title = f"{item.get('brand', {}).get('name', '')} {item.get('name', '')}".strip()
-                price_obj = item.get("price", {})
-                price = parse_turkish_price(price_obj.get("discountedPrice") or price_obj.get("sellingPrice"))
-                if not price:
-                    continue
-                if strict_filter:
-                    if is_accessory(title, primary_q) or not matches_model_tokens(title, primary_q):
-                        continue
-                    if ref_price and price < ref_price * 0.45:
-                        continue
-                else:
-                    if not matches_brand(title, primary_q):
-                        continue
-                    if ref_price and price < ref_price * 0.30:
-                        continue
-                item_url = item.get("url", "")
-                link = f"https://www.trendyol.com{item_url}" if item_url.startswith("/") else item_url
-                collected.append({"store": "Trendyol", "title": title, "price": price, "link": link})
-        except Exception:
-            pass
+        # Once alaka sirasiyla cek (ucuz aksesuar yigini asil urunu gizlemesin), ardindan ucuzdan pahaliya
+        rel = _fetch_trendyol_sr(session, q, primary_q, ref_price, strict_filter, sort_param="")
+        collected.extend(rel)
+        asc = _fetch_trendyol_sr(session, q, primary_q, ref_price, strict_filter, sort_param="PRICE_BY_ASC")
+        collected.extend(asc)
     return collected
 
 
@@ -1526,7 +1776,7 @@ def find_best_offers(session: cffi_requests.Session, prod: dict, state: dict) ->
             unique.append(o)
 
     if use_ai and unique:
-        exact, alternatives, rejected = ai_verify_offers(prod, unique, state)
+        exact, alternatives, rejected = ai_verify_offers(prod, unique, state, primary_q)
         if exact or alternatives or rejected:
             return {
                 "exact": exact,
@@ -1551,7 +1801,7 @@ def find_best_offers(session: cffi_requests.Session, prod: dict, state: dict) ->
     }
 
 
-# ---------- Kupon ve Sicak Firsat Takibi (AI Destekli) ----------
+# ---------- Kupon ve Sicak Firsat Takibi (En Fazla 2 Saatlik + AI Destekli) ----------
 
 def _coupon_hash_keys(prod: dict, prefix: str, suffix_data: str) -> tuple[str, str]:
     uid = prod.get("uid") or str(prod["id"])
@@ -1560,7 +1810,19 @@ def _coupon_hash_keys(prod: dict, prefix: str, suffix_data: str) -> tuple[str, s
     return primary, legacy
 
 
-def _match_and_notify_coupon(state: dict, seen: set, source_name: str, text: str, link: str) -> None:
+def _match_and_notify_coupon(
+    state: dict,
+    seen: set,
+    source_name: str,
+    text: str,
+    link: str,
+    published_utc: datetime | None,
+) -> None:
+    # Sadece en fazla 2 saatlik (MAX_COUPON_AGE_HOURS) taze firsat ve kuponlari kabul et
+    fresh, age_label = is_fresh_coupon(published_utc)
+    if not fresh:
+        return
+
     low = text.lower()
     if not any(w in low for w in ("kupon", "kod", "indirim", "tık hızı", "sepette", "fırsat")):
         return
@@ -1594,7 +1856,7 @@ def _match_and_notify_coupon(state: dict, seen: set, source_name: str, text: str
         short_text = re.sub(r"\s+", " ", text).strip()[:260]
         ai_block = f"\nAI Değerlendirmesi: {ai_comment}\n" if ai_comment else "\n"
         send_tg(
-            f"KUPON / FIRSAT ({source_name}){prob_badge}\n"
+            f"KUPON / FIRSAT ({source_name} • {age_label}){prob_badge}\n"
             f"Ürün: #{prod['id']} {prod.get('canonical_name') or prod['search_query']}\n\n"
             f"{short_text}\n"
             f"{ai_block}"
@@ -1613,14 +1875,16 @@ def check_all_coupon_sources(session: cffi_requests.Session, state: dict) -> Non
             if resp.status_code != 200:
                 continue
             soup = BeautifulSoup(resp.text, "html.parser")
-            for wrap in soup.select(".tgme_widget_message_wrap")[-15:]:
+            for wrap in soup.select(".tgme_widget_message_wrap")[-20:]:
                 text_el = wrap.select_one(".tgme_widget_message_text")
                 link_el = wrap.select_one("a.tgme_widget_message_date")
-                if not text_el:
+                time_el = wrap.select_one("a.tgme_widget_message_date time[datetime], time[datetime]")
+                if not text_el or not time_el:
                     continue
+                pub_dt = parse_iso_utc(time_el.get("datetime", ""))
                 msg_text = text_el.get_text(" ", strip=True)
                 msg_link = link_el["href"] if link_el and link_el.get("href") else f"https://t.me/{channel}"
-                _match_and_notify_coupon(state, seen, f"@{channel}", msg_text, msg_link)
+                _match_and_notify_coupon(state, seen, f"@{channel}", msg_text, msg_link, pub_dt)
         except Exception:
             continue
 
@@ -1628,11 +1892,12 @@ def check_all_coupon_sources(session: cffi_requests.Session, state: dict) -> Non
         try:
             parsed = feedparser.parse(feed_url)
             source = urlparse(feed_url).netloc.replace("www.", "")
-            for entry in parsed.entries[:15]:
+            for entry in parsed.entries[:20]:
+                pub_dt = parse_feed_entry_utc(entry)
                 title = entry.get("title", "")
                 summary = entry.get("summary", "")
                 link = entry.get("link", feed_url)
-                _match_and_notify_coupon(state, seen, source, f"{title} {summary}", link)
+                _match_and_notify_coupon(state, seen, source, f"{title} {summary}", link, pub_dt)
         except Exception:
             continue
 
@@ -1677,10 +1942,10 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
             ai_status = "AÇIK (Gemini)" if GEMINI_API_KEY else "KAPALI (GEMINI_API_KEY eklenmemiş)"
             send_tg(
                 f"Fiyat ve Kupon Takip Botu Aktif\n"
-                f"Yapay Zeka Denetimi: {ai_status}\n\n"
+                f"Yapay Zeka Denetimi: {ai_status}\n"
+                f"Kupon/Fırsat Tazelik Sınırı: Son {MAX_COUPON_AGE_HOURS:g} saat\n\n"
                 "• Link at (sonuna hedef fiyat yazabilirsin): https://... 15000\n"
-                "  (Pazarlama metinleri otomatik atılır, kısa model kodlarıyla çoklu arama yapılır;\n"
-                "   aynı ürünü tekrar atarsan mevcut kayıtla birleştirilir)\n"
+                "  (Kısa model kodlarıyla çoklu arama yapar; aynı ürün tekrar gelirse otomatik birleştirir)\n"
                 "• /ekle Philips XC8156/10 — Link olmadan doğrudan model adıyla takip et\n"
                 "• /liste — Takip edilen ürünler ve arama sorguları\n"
                 "• /analiz 1 — AI ile ürünün tüm ilan ve ihtimallerini raporla\n"
@@ -1877,17 +2142,21 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
                         "just_added": True,
                     })
 
-    # Bosluklari kapat (1, 2, 3...)
+    # 1) Onceden state.json'da birikmis cift urunleri otomatik birlestir
+    dedup_notes = deduplicate_existing_products(state)
+    # 2) Bosluklari kapat (1, 2, 3...)
     reindex_changes = reindex_products(state)
+    # 3) Eski uzun aciklamali sorgulari kisa coklu aramaya cevir
+    opt_notes = optimize_existing_products(state)
+
+    if dedup_notes:
+        send_tg("Mükerrer ürünler otomatik birleştirildi:\n" + "\n".join(dedup_notes))
     if reindex_changes and not requested_list:
         shift_lines = "\n".join(
             f"• #{old_i} → #{new_i} | {name}"
             for old_i, new_i, name in reindex_changes
         )
         send_tg(f"Sıra numaraları güncellendi:\n{shift_lines}")
-
-    # Eski uzun aciklamali urunler varsa tek seferlik otomatik kisa sorguya cevir
-    opt_notes = optimize_existing_products(state)
     if opt_notes and not requested_list:
         send_tg("Mevcut ürünlerin arama sorguları sadeleştirildi:\n" + "\n".join(opt_notes))
 
