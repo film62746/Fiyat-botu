@@ -4,7 +4,7 @@ on:
   schedule:
     # Private repoda Playwright ile 2.000 dk/ay ücretsiz sınırda kalmak için saatte 1 kez çalışır.
     # Repoyu Public yaparsan "*/15 * * * *" (15 dk'da bir) yapabilirsin, sınırsız ücretsizdir.
-    - cron: "*/15 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
