@@ -1,6 +1,6 @@
 {
-  "last_update_id": 534829879,
-  "next_id": 6,
+  "last_update_id": 534829881,
+  "next_id": 8,
   "products": [
     {
       "id": 3,
@@ -15,7 +15,7 @@
       "last_url": "https://www.akakce.com/tencere/en-ucuz-tefal-titanyum-ingenio-unlimited-6x-12-parca-buyuk-tava-seti-fiyati,757591526.html",
       "coupon_keywords": "tefal, ingenio, unlimitedone",
       "fail_count": 0,
-      "updated_at": "2026-12-05T22:27:03.921659+00:00"
+      "updated_at": "2026-12-05T22:28:27.829972+00:00"
     },
     {
       "id": 5,
@@ -36,7 +36,48 @@
       "last_store": null,
       "last_url": null,
       "coupon_keywords": "philips, xc8156, süpürge",
-      "fail_count": 2
+      "fail_count": 3
+    },
+    {
+      "id": 6,
+      "original_url": "https://www.trendyol.com/philips/8000-serisi-aqua-kablosuz-dik-supurge-360-emis-led-baslik-80-dk-ya-kadar-kullanim-xc8156-10-p-1177879161",
+      "canonical_name": "Philips 8000 Serisi Aqua Kablosuz Dik Süpürge 360 Emiş LED Başlık 80 dk ya Kadar Kullanım XC8156/10",
+      "search_query": "Philips XC8156/10",
+      "must_have": [
+        "XC8156/10"
+      ],
+      "avoid": [],
+      "ai_confidence": "rule",
+      "ai_note": "",
+      "trendyol_id": "1177879161",
+      "target_price": null,
+      "reference_price": null,
+      "lowest_price": null,
+      "last_price": null,
+      "last_store": null,
+      "last_url": null,
+      "coupon_keywords": "philips, xc8156, süpürge",
+      "fail_count": 1
+    },
+    {
+      "id": 7,
+      "original_url": "https://www.trendyol.com/tefal/ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-p-852687560",
+      "canonical_name": "TEFAL Ingenio UnlimitedOne 6X Büyük Tava Tencere Seti 12 Parça",
+      "search_query": "TEFAL Ingenio UnlimitedOne 6X Büyük Tava Tencere Seti 12 Parça",
+      "must_have": [],
+      "avoid": [],
+      "ai_confidence": "rule",
+      "ai_note": "",
+      "trendyol_id": "852687560",
+      "target_price": null,
+      "reference_price": 16499.001,
+      "lowest_price": 16499.001,
+      "last_price": 16499.001,
+      "last_store": "Akakçe",
+      "last_url": "https://www.akakce.com/tencere/en-ucuz-tefal-titanyum-ingenio-unlimited-6x-12-parca-buyuk-tava-seti-fiyati,757591526.html",
+      "coupon_keywords": "tefal, ingenio, unlimitedone, tava",
+      "fail_count": 0,
+      "updated_at": "2026-12-05T22:28:29.105340+00:00"
     }
   ],
   "seen_coupons": [
@@ -46,7 +87,14 @@
     "bbe553cf8436fc5ca554a537dbdddf1f330fdea1766cf701c783c4ba32efd979",
     "f444a14a0f4878973ee006ef9ca0d91ef228d90b7533b42f19d1cdecc0198f57",
     "4df77c0cc2005088e08fee3af4a03d0049923a6628e590cb428678bd3f49454e",
-    "18ab080200186c98b6f0ce6fa6e243c17be5b4b8471e4f0818d7634ba65ac4e0"
+    "18ab080200186c98b6f0ce6fa6e243c17be5b4b8471e4f0818d7634ba65ac4e0",
+    "35134bfdb770df7636806e5769c8742dd6cf40b62006bd7afd60accd7fc03bc3",
+    "7463df4b772773401d90bf4931a8f7e6c2a360985d6236b80173cde292c1a825",
+    "92a60fdd50990a72f198694c659ccb1327637fa1b8ad710e66c083551d73f752",
+    "4be50e34bb3a4e231e5c1d3a65ead8985ca9571499671f20ddbf7508136bff09",
+    "b30284aaaf807a330b4d530ca8f4a02d82cc52fcb47526d2024b86b4a0c0ae66",
+    "56d3ceb1217b2b8505e9d2522e1d14d7201f9fde51306cb4f637532d978dcc10",
+    "c5123351d8bf51e9551ef9fa4730615858914ebd49b923972eec1c9ab0a1f20c"
   ],
   "ai_offer_cache": {}
 }
