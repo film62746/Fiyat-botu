@@ -1,0 +1,62 @@
+name: Fiyat ve Kupon Takibi
+
+on:
+  schedule:
+    # Private repoda Playwright ile 2.000 dk/ay ücretsiz sınırda kalmak için saatte 1 kez çalışır.
+    # Repoyu Public yaparsan "*/15 * * * *" (15 dk'da bir) yapabilirsin, sınırsız ücretsizdir.
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: price-tracker
+  cancel-in-progress: false
+
+jobs:
+  check-prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Paketleri kur
+        run: pip install -r requirements.txt
+
+      - name: Tarayıcı önbelleği
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ hashFiles('requirements.txt') }}
+
+      - name: Yedek Chrome tarayıcısını hazırla
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
+            playwright install chromium
+          fi
+          playwright install-deps chromium
+
+      - name: Fiyat ve kuponları tara
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          ALLOWED_CHAT_ID: ${{ secrets.ALLOWED_CHAT_ID }}
+          COUPON_FEEDS: ${{ secrets.COUPON_FEEDS }}
+        run: python tracker.py
+
+      - name: Sonuçları kaydet
+        run: |
+          if ! git diff --quiet state.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state.json
+            git commit -m "chore: update price state"
+            git push
+          fi
+          
