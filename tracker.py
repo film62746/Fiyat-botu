@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
@@ -89,11 +90,23 @@ NUMERIC_STOP_NEXT_WORDS = {
     "kelvin", "parça", "parca", "adet", "emiş", "emis", "pa", "aw",
 }
 
+# Pazarlama / dolgu sozcukleri (arama sorgusuna girmemeli)
+MARKETING_NOISE_PATTERNS = [
+    r"\b\d+\s*(?:derece|°)\s*(?:dönen|donen|emiş|emis)?\b",
+    r"\b\d+\s*(?:dk|dakika|saat)(?:'?ya|'ye|ya|ye)?\s*(?:kadar)?\s*(?:kullanım|kullanim|pil|şarj|sarj)?\b",
+    r"\b(?:led|turbo|akıllı|akilli|güçlü|guclu|yüksek|yuksek|ultra|süper|super)\s+(?:başlık|baslik|emiş|emis|performans|motor|ışık|isik)\b",
+    r"\b(?:ayakta\s+durabilen|kendi\s+kendine\s+\w+|ıslak\s+kuru\s+temizlik\s+özelliği\s+ile\s+kullanım\s+kolaylığı)\b",
+    r"\b(?:kullanım\s+kolaylığı|kullanim\s+kolayligi|yüksek\s+kalite|yuksek\s+kalite|orijinal\s+ürün|orijinal\s+urun|garantili|hediyeli|fırsat|firsat|kampanyalı|kampanyali|özel\s+fiyat|ozel\s+fiyat|indirimli|yeni\s+nesil|profesyonel|ergonomik|sessiz\s+çalışma|yapışmaz|yapismaz|indüksiyon\s+uyumlu|dayanıklı|dayanikli)\b",
+]
+
 COUPON_STOPWORDS = {
     "serisi", "seri", "kablosuz", "kadar", "kullanım", "kullanim", "emiş",
     "emis", "özel", "ozel", "indirimli", "fiyata", "satın", "satin", "alın",
     "alin", "ürününü", "urununu", "trendyol", "hepsiburada", "yeni", "büyük",
     "buyuk", "küçük", "kucuk", "başlık", "baslik", "led", "aqua", "plus",
+    "derece", "dönen", "donen", "ayakta", "durabilen", "temizlik", "özelliği",
+    "ozelligi", "kolaylığı", "kolayligi", "kendi", "kendine", "şarjlı", "sarjli",
+    "ıslak", "islak", "kuru", "siyah", "beyaz", "gri", "mavi",
 }
 
 GENERAL_COUPON_TRIGGERS = (
@@ -114,6 +127,10 @@ def load_state() -> dict:
         data.setdefault("products", [])
         data.setdefault("seen_coupons", [])
         data.setdefault("ai_offer_cache", {})
+        for p in data["products"]:
+            p.setdefault("uid", uuid.uuid4().hex[:12])
+            p.setdefault("extra_urls", [])
+            p.setdefault("search_queries", [])
         return data
     return {
         "last_update_id": 0,
@@ -131,6 +148,47 @@ def save_state(state: dict) -> None:
         keys_to_keep = list(cache.keys())[-400:]
         state["ai_offer_cache"] = {k: cache[k] for k in keys_to_keep}
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def reindex_products(state: dict) -> list[tuple[int, int, str]]:
+    """
+    Takip listesindeki bosluklari kapatir ve urunleri 1, 2, 3... diye siralar.
+    Donus: [(eski_id, yeni_id, urun_adi), ...]
+    """
+    changes = []
+    for new_id, prod in enumerate(state.get("products", []), start=1):
+        old_id = prod.get("id")
+        if old_id != new_id:
+            if old_id is not None:
+                name = prod.get("canonical_name") or prod.get("search_query") or f"Ürün #{old_id}"
+                changes.append((old_id, new_id, name))
+            prod["id"] = new_id
+    state["next_id"] = len(state.get("products", [])) + 1
+    return changes
+
+
+def normalize_url_for_compare(url: str) -> str:
+    if not url:
+        return ""
+    parsed = urlparse(url.strip())
+    host = parsed.netloc.lower().replace("www.", "")
+    path = parsed.path.rstrip("/").lower()
+    if not host:
+        return ""
+    if host == "akakce.com" and path == "/arama":
+        return ""
+    return f"{host}{path}"
+
+
+def is_product_page_url(url: str) -> bool:
+    if not url or _is_country_redirect(url):
+        return False
+    parsed = urlparse(url)
+    host = parsed.netloc.lower().replace("www.", "")
+    path = parsed.path.rstrip("/").lower()
+    if host == "akakce.com" and path == "/arama":
+        return False
+    return bool(host)
 
 
 def fmt_tl(val: float | None) -> str:
@@ -166,6 +224,10 @@ def is_accessory(title: str, query: str) -> bool:
 
 
 def extract_model_codes(text: str) -> list[str]:
+    """
+    Metnin icinden gercek urun model kodlarini yakalar.
+    Orn: XC8156/10, 8156/10, 1711H, EP5447/90, SM-S928B, WH-1000XM5, 11142.
+    """
     if not text:
         return []
 
@@ -176,6 +238,7 @@ def extract_model_codes(text: str) -> list[str]:
         r"(?<![A-Za-z0-9])([A-Za-z]{1,4}\d{3,6}(?:[/-][A-Za-z0-9]{1,4})?)(?![A-Za-z0-9])",
         r"(?<![A-Za-z0-9])([A-Za-z]{2,4}-[A-Za-z0-9]*\d{2,}[A-Za-z0-9]*)(?![A-Za-z0-9])",
         r"(?<![A-Za-z0-9])(\d{3,5}[A-Za-z]{1,3}(?:[/-][A-Za-z0-9]{1,4})?)(?![A-Za-z0-9])",
+        r"(?<![A-Za-z0-9])(\d{4,6}/\d{1,3})(?![A-Za-z0-9])",
     ]
     for pat in patterns:
         for m in re.finditer(pat, text):
@@ -193,7 +256,10 @@ def extract_model_codes(text: str) -> list[str]:
     if not found:
         tokens = re.findall(r"[A-Za-z0-9ğüşöçıİĞÜŞÖÇ/.-]+", text)
         for idx, tok in enumerate(tokens):
-            if re.fullmatch(r"\d{5,6}", tok):
+            if re.fullmatch(r"\d{4,6}", tok):
+                if tok.endswith("000") and len(tok) == 4:
+                    # '8000 serisi' gibi yuvarlak seri numaralarini tek basina SKU sayma
+                    continue
                 next_w = tokens[idx + 1].lower() if idx + 1 < len(tokens) else ""
                 if next_w in NUMERIC_STOP_NEXT_WORDS:
                     continue
@@ -204,14 +270,36 @@ def extract_model_codes(text: str) -> list[str]:
     return found
 
 
+def _canonical_model_signature(code: str) -> tuple[str, str]:
+    parts = re.split(r"[/-]", code.lower())
+    base = re.sub(r"[^a-z0-9]", "", parts[0])
+    suffix = re.sub(r"[^a-z0-9]", "", parts[1]) if len(parts) > 1 else ""
+    return base, suffix
+
+
+def _numeric_core(code_base: str) -> str:
+    """'xc8156' -> '8156' (4+ haneli sayisal cekirdek)."""
+    m = re.search(r"(\d{4,6})", code_base)
+    return m.group(1) if m else ""
+
+
+def extract_brand_word(text: str) -> str:
+    words = [w.lower() for w in re.findall(r"[a-zA-ZğüşöçıİĞÜŞÖÇ]+", text or "") if len(w) >= 3]
+    return words[0] if words else ""
+
+
 def matches_brand(title: str, query: str) -> bool:
-    words = [w.lower() for w in re.findall(r"[a-zA-ZğüşöçıİĞÜŞÖÇ]+", query) if len(w) >= 3]
-    if not words:
+    brand = extract_brand_word(query)
+    if not brand:
         return True
-    return words[0] in title.lower()
+    return brand in title.lower()
 
 
 def matches_model_tokens(title: str, query: str) -> bool:
+    """
+    Saticilar bazen 'Philips XC8156/10' yerine harf onekini atip 'Philips 8156/10' veya 'Philips 8156' yazabilir.
+    4+ haneli sayisal cekirdek (8156) tutuyorsa ve farkli bir onek/alt kod (/01 vs /10) catismasi yoksa kabul eder.
+    """
     title_low = title.lower()
     compact = re.sub(r"[^a-z0-9]", "", title_low)
 
@@ -221,17 +309,30 @@ def matches_model_tokens(title: str, query: str) -> bool:
     model_codes = extract_model_codes(query)
     if model_codes:
         for code in model_codes:
-            parts = re.split(r"[/-]", code.lower())
-            base = re.sub(r"[^a-z0-9]", "", parts[0])
-            suffix = re.sub(r"[^a-z0-9]", "", parts[1]) if len(parts) > 1 else ""
+            base, suffix = _canonical_model_signature(code)
+            num_core = _numeric_core(base)
 
-            if base and base not in compact:
+            matched_base = False
+            if base and base in compact:
+                matched_base = True
+            elif num_core and re.search(rf"(?<!\d){re.escape(num_core)}(?!\d)", title_low):
+                # Baska harf onekiyle catisiyor mu bak (orn. aranan XC8156, baslikta FC8156 varsa reddet)
+                m_pref = re.search(rf"([a-z]{{1,4}}){re.escape(num_core)}", title_low)
+                q_pref = re.match(r"([a-z]+)", base)
+                if m_pref and q_pref and m_pref.group(1) != q_pref.group(1):
+                    return False
+                matched_base = True
+
+            if not matched_base:
                 return False
 
-            if base and suffix:
-                m_var = re.search(rf"{re.escape(base)}[/\-\s]?(\d{{1,3}})\b", title_low)
-                if m_var and m_var.group(1) != suffix:
-                    return False
+            # /10 gibi alt kod varsa ve baslikta baska bir alt kod (/01, /02) geciyorsa ele
+            if suffix:
+                anchor = base if (base and base in title_low) else (num_core or base)
+                if anchor:
+                    m_var = re.search(rf"{re.escape(anchor)}[/\-\s]?(\d{{1,3}})\b", title_low)
+                    if m_var and m_var.group(1) != suffix:
+                        return False
         return True
 
     num_tokens = [t.lower() for t in re.findall(r"[a-zA-Z]*\d{3,}[a-zA-Z]*", query)]
@@ -254,6 +355,15 @@ def is_gibberish_query(text: str) -> bool:
     if len(alnum_mixed) == len(tokens):
         return True
     return False
+
+
+def strip_marketing_fluff(text: str) -> str:
+    """'360 derece', '80 dk'ya kadar kullanim', 'ayakta durabilen', 'LED baslik' gibi dolgu metinleri temizler."""
+    s = text or ""
+    for pat in MARKETING_NOISE_PATTERNS:
+        s = re.sub(pat, " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
 
 
 def clean_product_title(raw_title: str) -> str:
@@ -284,13 +394,84 @@ def clean_product_title(raw_title: str) -> str:
     return s
 
 
-def build_smart_query(title: str, extra_text: str = "") -> tuple[str, str]:
+def generate_compact_search_queries(primary_query: str, extra_queries: list[str] | None = None, brand_hint: str = "") -> list[str]:
+    """
+    Bir urun icin hem tam model kodlu hem harf oneksiz/slashsiz kisa, pazarlama kelimesiz arama listesi uretir.
+    Orn: 'Philips XC8156/10' -> ['Philips XC8156/10', 'Philips XC8156', 'Philips 8156/10', 'Philips 8156']
+    """
+    variants = []
+
+    def add(v: str):
+        v = strip_marketing_fluff(v)
+        v = re.sub(r"[,;|•]+", " ", v)
+        v = re.sub(r"\s+", " ", v).strip()
+        if not v or is_gibberish_query(v):
+            return
+        # Cok uzun aciklama cumlesiyse en fazla 6 kelimeye indir (model kodu varsa onu koru)
+        words = v.split()
+        if len(words) > 6:
+            codes = extract_model_codes(v)
+            b = brand_hint or extract_brand_word(v)
+            if codes and b:
+                v = f"{b} {codes[0]}"
+            else:
+                v = " ".join(words[:6])
+        low_existing = {x.lower() for x in variants}
+        if v.lower() not in low_existing:
+            variants.append(v)
+
+    # 1) Oncelikle AI'dan veya kullanicidan gelen temiz sorgulari ekle
+    add(primary_query)
+    for q in (extra_queries or []):
+        add(q)
+
+    # 2) Model kodu turetme: Philips XC8156/10 -> Philips XC8156, Philips 8156/10, Philips 8156
+    seed_text = " ".join([primary_query] + list(extra_queries or []))
+    codes = extract_model_codes(seed_text)
+    brand = brand_hint.strip() if brand_hint else ""
+    if not brand:
+        bw = [w for w in primary_query.split() if re.search(r"[A-Za-zğüşöçıİĞÜŞÖÇ]{2,}", w)]
+        brand = bw[0] if bw else ""
+
+    if codes and brand:
+        code = codes[0]
+        base, suffix = _canonical_model_signature(code)
+        num_core = _numeric_core(base)
+        # Tam kod -> harf onekli ana kod -> harf oneksiz sayisal varyantlar -> bosluklu varyant
+        add(f"{brand} {code}")
+        if "/" in code:
+            add(f"{brand} {code.split('/')[0]}")
+        elif "-" in code and suffix:
+            add(f"{brand} {code.split('-')[0]}")
+        if num_core and num_core != base:
+            if suffix:
+                add(f"{brand} {num_core}/{suffix}")
+            add(f"{brand} {num_core}")
+        if "/" in code:
+            add(f"{brand} {code.replace('/', ' ')}")
+    else:
+        # Model kodu olmayan urunlerde parca/kapasite koruyan kisa varyant
+        words = strip_marketing_fluff(primary_query).split()
+        if len(words) > 4:
+            short_q = " ".join(words[:4])
+            m_piece = re.search(r"\b(\d+\s*(?:parça|parca|gb|tb|lt|kg|cm))\b", primary_query, flags=re.IGNORECASE)
+            if m_piece and m_piece.group(1).lower() not in short_q.lower():
+                short_q = f"{short_q} {m_piece.group(1)}"
+            add(short_q)
+
+    return variants[:5]
+
+
+def build_smart_query(title: str, extra_text: str = "") -> tuple[str, str, list[str]]:
+    """
+    Donus: (ana_kisa_sorgu, kupon_kelimeleri, arama_sorgu_listesi)
+    """
     cleaned_title = clean_product_title(title)
     cleaned_extra = clean_product_title(extra_text)
     combined = f"{cleaned_title} {cleaned_extra}".strip()
 
     if not combined:
-        return "", ""
+        return "", "", []
 
     brand_words = [w for w in cleaned_title.split() if re.search(r"[A-Za-zğüşöçıİĞÜŞÖÇ]{2,}", w)]
     if not brand_words:
@@ -303,8 +484,11 @@ def build_smart_query(title: str, extra_text: str = "") -> tuple[str, str]:
         primary_code = model_codes[0]
         query = f"{brand} {primary_code}" if primary_code.lower() != brand.lower() else primary_code
     else:
-        tokens = (cleaned_title or cleaned_extra).split()
-        query = " ".join(tokens[:10]) if len(tokens) >= 2 else (cleaned_title or cleaned_extra)
+        stripped = strip_marketing_fluff(cleaned_title or cleaned_extra)
+        tokens = stripped.split()
+        query = " ".join(tokens[:6]) if len(tokens) >= 2 else stripped
+
+    search_queries = generate_compact_search_queries(query, brand_hint=brand)
 
     kw_list = []
     if brand:
@@ -313,6 +497,9 @@ def build_smart_query(title: str, extra_text: str = "") -> tuple[str, str]:
         base_code = re.split(r"[/-]", model_codes[0])[0].lower()
         if base_code and base_code not in kw_list:
             kw_list.append(base_code)
+        num_core = _numeric_core(base_code)
+        if num_core and num_core not in kw_list:
+            kw_list.append(num_core)
     for tok in (cleaned_title or cleaned_extra).split():
         t_low = tok.lower()
         if (
@@ -322,10 +509,10 @@ def build_smart_query(title: str, extra_text: str = "") -> tuple[str, str]:
             and re.fullmatch(r"[a-zğüşöçı]+", t_low)
         ):
             kw_list.append(t_low)
-        if len(kw_list) >= 4:
+        if len(kw_list) >= 5:
             break
 
-    return query.strip(), ", ".join(kw_list)
+    return query.strip(), ", ".join(kw_list), search_queries
 
 
 def clean_share_text(text: str, raw_url: str) -> str:
@@ -366,10 +553,6 @@ def _extract_json_object(raw_text: str) -> dict | None:
 
 
 def call_gemini_json(prompt: str, temperature: float = 0.1) -> dict | None:
-    """
-    Gemini REST API'ye ekstra kutuphane kurmadan dogrudan baglanir.
-    GEMINI_API_KEY yoksa veya hata olursa None doner; bot kural tabanli calismaya devam eder.
-    """
     if not GEMINI_API_KEY:
         return None
 
@@ -403,38 +586,249 @@ def call_gemini_json(prompt: str, temperature: float = 0.1) -> dict | None:
 
 
 def ai_parse_product(title: str, description: str, url: str, user_text: str) -> dict | None:
-    """Link ve basliktan kesin urun kimligini, arama sorgusunu ve eleme kriterlerini cikarir."""
+    """
+    Link ve uzun aciklamadan pazarlama sozcuklerini tamamen ayiklar;
+    kisa ve keskin arama sorgulari listesi (orn: ['Philips XC8156/10', 'Philips XC8156', 'Philips 8156/10', 'Philips 8156']) uretir.
+    """
     if not GEMINI_API_KEY:
         return None
     if not any((title, description, user_text)):
         return None
 
     prompt = (
-        "Sen bir Türkiye e-ticaret fiyat takip uzmanısın. Aşağıdaki ürün bilgilerinden kullanıcının "
-        "takip etmek istediği TAM ürünü çıkar ve sadece geçerli JSON döndür.\n\n"
+        "Sen bir Türkiye e-ticaret fiyat arama uzmanısın. Aşağıdaki ham ürün başlığı/açıklamasındaki "
+        "TÜM uzun pazarlama ve özellik cümlelerini (örn. '360 derece dönen başlık', 'LED başlık', "
+        "'ayakta durabilen', '80 dk kullanım', 'ıslak kuru temizlik özelliği', 'yüksek emiş gücü' vb.) "
+        "TAMAMEN AT ve sadece e-ticaret arama kutusunda en doğru sonuçları getirecek KISA ürün kimliğini çıkar.\n\n"
         f"URL: {url}\n"
         f"Başlık: {title}\n"
         f"Açıklama: {description}\n"
         f"Kullanıcı mesajı: {user_text}\n\n"
-        "Kurallar:\n"
-        "1. Ürün kodunu (örn. XC8156/10, 1711H, 11142) veya ayırt edici set bilgisini (örn. 12 Parça, 256 GB) asla kaybetme.\n"
-        "2. search_query: Akakçe ve Trendyol'da en doğru sonucu verecek kısa ve net sorgu olsun. "
-        "Model kodu varsa 'Marka ModelKodu' (örn. 'Philips XC8156/10'), yoksa 'Marka Seri KritikÖzellik' (örn. 'Tefal Ingenio UnlimitedOne 12 Parça').\n"
-        "3. canonical_name: Kullanıcının Telegram'da göreceği anlaşılır tam ürün adı.\n"
-        "4. must_have: Eşleşen ilanda mutlaka olması gereken kritik belirteçler listesi (maks 3 öğe).\n"
+        "KESİN KURALLAR:\n"
+        "1. search_query: EN KISA VE NET ana arama metni olsun (en fazla 2-4 kelime, SIFIR pazarlama sıfatı!). "
+        "Örnek: 'Philips XC8156/10', 'Arçelik 11142', 'Homend 1711H', 'Tefal Ingenio UnlimitedOne 12 Parça'.\n"
+        "2. search_queries: Akakçe ve Trendyol'da farklı satıcıların yazdığı kısaltmaları yakalamak için 3-4 adet KISA arama sorgusu listesi üret. "
+        "Örnek: Philips XC8156/10 için ['Philips XC8156/10', 'Philips XC8156', 'Philips 8156/10', 'Philips 8156']. "
+        "Hiçbirinde uzun açıklama cümlesi olmasın!\n"
+        "3. canonical_name: Kullanıcının Telegram'da göreceği temiz, kısa ama net ürün adı (örn. 'Philips 8000 Serisi Aqua Plus XC8156/10 Dikey Süpürge').\n"
+        "4. must_have: Eşleşen ilanda mutlaka bulunması gereken 1-3 kritik belirteç (örn. ['Philips', '8156', '10']).\n"
         "5. avoid: Karışabilecek yanlış modeller, farklı parça sayıları veya aksesuarlar (maks 4 öğe).\n"
-        "6. coupon_keywords: Kupon taraması için 4-6 adet Türkçe küçük harfli kelime (marka, model kodu, kategori; virgülle ayrılmış).\n"
-        "7. confidence: 'high', 'medium' veya 'low' (ürün adı hiç anlaşılmıyorsa 'low').\n"
+        "6. coupon_keywords: Kupon taraması için 4-6 adet küçük harfli Türkçe kelime (marka, model kodu, sayısal kod, kategori; virgülle ayrılmış).\n"
+        "7. confidence: 'high', 'medium' veya 'low'.\n"
         "8. note: 1 kısa Türkçe doğrulama cümlesi.\n\n"
-        'JSON şeması: {"canonical_name": "", "search_query": "", "must_have": [], "avoid": [], '
-        '"coupon_keywords": "", "confidence": "high", "note": ""}'
+        'Sadece geçerli JSON döndür: {"canonical_name": "", "search_query": "", "search_queries": [], '
+        '"must_have": [], "avoid": [], "coupon_keywords": "", "confidence": "high", "note": ""}'
     )
     res = call_gemini_json(prompt, temperature=0.0)
     if not res or not res.get("search_query"):
         return None
-    if is_gibberish_query(str(res.get("search_query", ""))):
+
+    raw_sq = str(res.get("search_query", "")).strip()
+    raw_list = [str(x).strip() for x in (res.get("search_queries") or []) if str(x).strip()]
+    brand_hint = extract_brand_word(raw_sq or str(res.get("canonical_name", "")))
+    compact_list = generate_compact_search_queries(raw_sq, raw_list, brand_hint=brand_hint)
+    if not compact_list:
         return None
+
+    res["search_query"] = compact_list[0]
+    res["search_queries"] = compact_list
     return res
+
+
+def optimize_existing_products(state: dict) -> list[str]:
+    """
+    Daha once uzun aciklamali sorguyla kaydedilmis urunleri (state.json icindekiler)
+    tek seferlik otomatik olarak kisa/coklu arama sorgularina yukseltir.
+    """
+    updates = []
+    for p in state.get("products", []):
+        if p.get("queries_optimized") and p.get("search_queries"):
+            continue
+        cur_q = (p.get("search_query") or "").strip()
+        cur_cname = (p.get("canonical_name") or "").strip()
+        if not cur_q and not cur_cname:
+            continue
+
+        ai_info = ai_parse_product(cur_cname or cur_q, cur_q, p.get("original_url", ""), "")
+        if ai_info:
+            new_q = ai_info["search_query"]
+            new_list = ai_info["search_queries"]
+            if ai_info.get("canonical_name"):
+                p["canonical_name"] = ai_info["canonical_name"]
+            if ai_info.get("must_have"):
+                p["must_have"] = ai_info["must_have"]
+            if ai_info.get("avoid"):
+                p["avoid"] = ai_info["avoid"]
+        else:
+            new_q, _, new_list = build_smart_query(cur_cname or cur_q, cur_q)
+
+        if new_q:
+            old_q = cur_q
+            p["search_query"] = new_q
+            p["search_queries"] = new_list or generate_compact_search_queries(new_q)
+            p["queries_optimized"] = True
+            if old_q.lower() != new_q.lower():
+                updates.append(
+                    f"• #{p['id']} sorgusu sadeleştirildi:\n"
+                    f"  Eski: {old_q[:55]}\n"
+                    f"  Yeni: {' | '.join(p['search_queries'][:4])}"
+                )
+        else:
+            p["queries_optimized"] = True
+
+    return updates
+
+
+def ai_find_duplicate_product(new_info: dict, existing_products: list[dict]) -> int | None:
+    if not GEMINI_API_KEY or not existing_products:
+        return None
+
+    existing_payload = [
+        {
+            "id": p["id"],
+            "canonical_name": p.get("canonical_name") or p.get("search_query"),
+            "search_query": p.get("search_query"),
+            "must_have": p.get("must_have") or [],
+        }
+        for p in existing_products
+    ]
+    new_payload = {
+        "canonical_name": new_info.get("canonical_name") or new_info.get("search_query"),
+        "search_query": new_info.get("search_query"),
+        "must_have": new_info.get("must_have") or [],
+        "url": (new_info.get("final_url") or "")[:120],
+    }
+
+    prompt = (
+        "Kullanıcı takip listesine yeni bir ürün gönderdi. Bu ürünün listedeki mevcut ürünlerden "
+        "biriyle BİREBİR AYNI ürün olup olmadığını kontrol et.\n\n"
+        f"YENİ ÜRÜN: {json.dumps(new_payload, ensure_ascii=False)}\n"
+        f"MEVCUT LİSTE: {json.dumps(existing_payload, ensure_ascii=False)}\n\n"
+        "Kurallar:\n"
+        "- Sadece aynı marka, aynı model kodu ve aynı parça/kapasite ise match_id olarak o ürünün id'sini döndür.\n"
+        "- Farklı alt/üst model (örn. XC8156/10 ile XC8057/01) veya farklı parça/GB sayısıysa match_id mutlaka null olsun.\n"
+        'Sadece JSON döndür: {"match_id": null, "reason": "kısa gerekçe"}'
+    )
+    res = call_gemini_json(prompt, temperature=0.0)
+    if not res:
+        return None
+    mid = res.get("match_id")
+    if isinstance(mid, int) and any(p["id"] == mid for p in existing_products):
+        return mid
+    return None
+
+
+def find_duplicate_product(state: dict, info: dict) -> dict | None:
+    products = state.get("products", [])
+    if not products:
+        return None
+
+    new_url_norm = normalize_url_for_compare(info.get("final_url", ""))
+    new_ty_id = info.get("trendyol_id")
+    new_query = (info.get("search_query") or "").strip()
+    new_q_compact = re.sub(r"[^a-z0-9ğüşöçı]", "", new_query.lower())
+    new_brand = extract_brand_word(new_query or info.get("canonical_name", ""))
+    new_codes = [
+        _canonical_model_signature(c)
+        for c in extract_model_codes(f"{new_query} {info.get('canonical_name', '')}")
+    ]
+
+    for p in products:
+        if new_url_norm:
+            existing_urls = [p.get("original_url", "")] + list(p.get("extra_urls") or [])
+            if any(normalize_url_for_compare(u) == new_url_norm for u in existing_urls if u):
+                return p
+
+        if new_ty_id and p.get("trendyol_id") and str(p["trendyol_id"]) == str(new_ty_id):
+            return p
+
+        p_query = (p.get("search_query") or "").strip()
+        p_q_compact = re.sub(r"[^a-z0-9ğüşöçı]", "", p_query.lower())
+        if new_q_compact and p_q_compact and len(new_q_compact) >= 6 and new_q_compact == p_q_compact:
+            return p
+
+        p_brand = extract_brand_word(p_query or p.get("canonical_name", ""))
+        if new_brand and p_brand and new_brand == p_brand and new_codes:
+            p_codes = [
+                _canonical_model_signature(c)
+                for c in extract_model_codes(f"{p_query} {p.get('canonical_name', '')}")
+            ]
+            for nb, ns in new_codes:
+                nb_num = _numeric_core(nb)
+                for pb, ps in p_codes:
+                    pb_num = _numeric_core(pb)
+                    same_base = (nb and nb == pb) or (nb_num and nb_num == pb_num)
+                    if same_base:
+                        if ns and ps and ns != ps:
+                            continue
+                        return p
+
+    ai_match_id = ai_find_duplicate_product(info, products)
+    if ai_match_id is not None:
+        for p in products:
+            if p["id"] == ai_match_id:
+                return p
+
+    return None
+
+
+def merge_into_existing_product(existing: dict, info: dict, target_price: float | None) -> list[str]:
+    notes = []
+
+    new_url = info.get("final_url", "")
+    new_url_norm = normalize_url_for_compare(new_url)
+    if new_url and is_product_page_url(new_url):
+        existing_urls = [existing.get("original_url", "")] + list(existing.get("extra_urls") or [])
+        existing_norms = {normalize_url_for_compare(u) for u in existing_urls if u}
+        if new_url_norm and new_url_norm not in existing_norms:
+            if not is_product_page_url(existing.get("original_url", "")):
+                existing["original_url"] = new_url
+            else:
+                existing.setdefault("extra_urls", []).append(new_url)
+            notes.append("yeni mağaza linki eklendi")
+
+    if info.get("trendyol_id"):
+        if not existing.get("trendyol_id"):
+            existing["trendyol_id"] = info["trendyol_id"]
+            if new_url and "trendyol.com" in new_url.lower():
+                existing["trendyol_url"] = new_url
+            notes.append("Trendyol kupon takibi bağlandı")
+        elif new_url and "trendyol.com" in new_url.lower() and not existing.get("trendyol_url"):
+            existing["trendyol_url"] = new_url
+
+    if target_price is not None:
+        existing["target_price"] = target_price
+        notes.append(f"hedef fiyat {fmt_tl(target_price)} yapıldı")
+
+    # Arama sorgularini birlestir ve kisa tut
+    merged_sq = generate_compact_search_queries(
+        existing.get("search_query") or info.get("search_query", ""),
+        list(existing.get("search_queries") or []) + list(info.get("search_queries") or []),
+    )
+    if merged_sq:
+        existing["search_query"] = merged_sq[0]
+        existing["search_queries"] = merged_sq
+        existing["queries_optimized"] = True
+
+    old_kws = [k.strip().lower() for k in (existing.get("coupon_keywords") or "").split(",") if k.strip()]
+    new_kws = [k.strip().lower() for k in (info.get("keywords") or "").split(",") if k.strip()]
+    merged_kws = list(dict.fromkeys(old_kws + new_kws))[:8]
+    if merged_kws:
+        existing["coupon_keywords"] = ", ".join(merged_kws)
+
+    if not existing.get("must_have") and info.get("must_have"):
+        existing["must_have"] = info["must_have"]
+    if not existing.get("avoid") and info.get("avoid"):
+        existing["avoid"] = info["avoid"]
+
+    new_cname = info.get("canonical_name") or ""
+    old_cname = existing.get("canonical_name") or ""
+    if len(new_cname) > len(old_cname) and not is_gibberish_query(new_cname):
+        existing["canonical_name"] = new_cname
+
+    existing["just_merged"] = True
+    existing["merge_notes"] = notes or ["mevcut kayıt korundu, güncel fiyatlar kontrol edildi"]
+    return existing["merge_notes"]
 
 
 def _offer_cache_key(prod: dict, offer: dict) -> str:
@@ -443,11 +837,6 @@ def _offer_cache_key(prod: dict, offer: dict) -> str:
 
 
 def ai_verify_offers(prod: dict, candidates: list[dict], state: dict) -> tuple[list[dict], list[dict], list[dict]]:
-    """
-    Aday ilanlari AI ile dogrular.
-    Donus: (onayli_exact_ilanlar, alternatif_ihtimaller, elenen_ilanlar)
-    Ayni ilan basliklarini tekrar tekrar AI'a sormamak icin state['ai_offer_cache'] kullanir.
-    """
     if not GEMINI_API_KEY or not candidates:
         return [], [], []
 
@@ -455,8 +844,7 @@ def ai_verify_offers(prod: dict, candidates: list[dict], state: dict) -> tuple[l
     to_check = []
     cached_results = {}
 
-    # En ucuz 12 adayi degerlendir (kota ve hiz icin ideal)
-    pool = candidates[:12]
+    pool = candidates[:15]
     for idx, o in enumerate(pool):
         ckey = _offer_cache_key(prod, o)
         if ckey in cache:
@@ -483,15 +871,16 @@ def ai_verify_offers(prod: dict, candidates: list[dict], state: dict) -> tuple[l
         prompt = (
             "Sen bir ürün eşleştirme ve fiyat doğrulama denetçisisin.\n"
             f"HEDEF ÜRÜN: {target_desc}\n"
-            f"ARAMA SORGUSU: {prod.get('search_query')}\n"
+            f"ARAMA SORGULARI: {json.dumps(prod.get('search_queries') or [prod.get('search_query')], ensure_ascii=False)}\n"
             f"OLMASI GEREKENLER: {json.dumps(must_have, ensure_ascii=False)}\n"
             f"ELENMESİ GEREKENLER: {json.dumps(avoid, ensure_ascii=False)}\n"
             f"REFERANS FİYAT: {fmt_tl(ref_price)}\n\n"
             f"ADAY İLANLAR:\n{json.dumps(items_payload, ensure_ascii=False)}\n\n"
             "Her aday ilan için karar ver:\n"
-            "- 'exact': Hedef ürünle birebir aynı model/set/parça sayısı ve sıfır ürün.\n"
+            "- 'exact': Hedef ürünle birebir aynı model/set/parça sayısı ve sıfır ürün. "
+            "(Not: Satıcı harf önekini atlayıp 'Philips 8156/10' yazdıysa bu da 'Philips XC8156/10' ile BİREBİR AYNIDIR -> exact.)\n"
             "- 'alternative': Yakın alt/üst model, farklı renk/set veya model kodu başlıkta belirsiz olan ama değerlendirilebilecek ihtimal.\n"
-            "- 'reject': Farklı model kodu (örn. XC8156 yerine XC8057), eksik parça, sadece aksesuar/filtre/yedek parça, teşhir/ikinci el veya tamamen başka ürün.\n\n"
+            "- 'reject': Farklı model kodu (örn. 8156 yerine 8057 veya /10 yerine /01), eksik parça, sadece aksesuar/filtre/yedek parça, teşhir/ikinci el veya tamamen başka ürün.\n\n"
             "Sadece şu JSON şemasını döndür:\n"
             '{"decisions": [{"id": 0, "status": "exact|alternative|reject", "reason": "maks 10 kelime Türkçe gerekçe"}]}'
         )
@@ -537,7 +926,6 @@ def ai_verify_offers(prod: dict, candidates: list[dict], state: dict) -> tuple[l
 
 
 def ai_evaluate_deal(prod: dict, best: dict, reasons: list[str], alternatives: list[dict]) -> str:
-    """Fiyat alarmi veya /analiz sirasinda 1-2 cumlelik kisa ihtimal/firsat degerlendirmesi uretir."""
     if not GEMINI_API_KEY:
         return ""
 
@@ -560,10 +948,6 @@ def ai_evaluate_deal(prod: dict, best: dict, reasons: list[str], alternatives: l
 
 
 def ai_evaluate_coupon(prod: dict, source_name: str, coupon_text: str) -> dict | None:
-    """
-    Kupon/firsat mesajinin gercekten bu urunde kullanilip kullanilamayacagini degerlendirir.
-    Alakasiz marka eslesmelerini (orn. Philips ampul) eler; genel platform kuponlarini yorumlar.
-    """
     if not GEMINI_API_KEY:
         return None
 
@@ -758,7 +1142,6 @@ def extract_product_info(session: cffi_requests.Session, raw_url: str, fallback_
         if m:
             trendyol_id = m.group(1)
 
-    # Trendyol API'den baslik yedeği al (ozellikle preview bossa)
     api_title = ""
     if not preview_title and trendyol_id:
         try:
@@ -779,13 +1162,13 @@ def extract_product_info(session: cffi_requests.Session, raw_url: str, fallback_
 
     best_raw_title = preview_title or api_title
 
-    # 1) Önce Yapay Zeka ile tam kimlik analizi dene
     ai_info = ai_parse_product(best_raw_title, preview_desc, final_url, fallback_text)
     if ai_info:
         return {
             "final_url": final_url,
             "canonical_name": ai_info.get("canonical_name") or ai_info["search_query"],
             "search_query": ai_info["search_query"],
+            "search_queries": ai_info["search_queries"],
             "trendyol_id": trendyol_id,
             "keywords": ai_info.get("coupon_keywords") or build_smart_query(ai_info["search_query"])[1],
             "must_have": ai_info.get("must_have") or [],
@@ -794,10 +1177,9 @@ def extract_product_info(session: cffi_requests.Session, raw_url: str, fallback_
             "ai_note": ai_info.get("note", ""),
         }
 
-    # 2) AI kapaliysa/yanit vermediyse kural tabanli yedek
-    query, keywords = "", ""
+    query, keywords, sq_list = "", "", []
     if best_raw_title and not is_gibberish_query(best_raw_title):
-        query, keywords = build_smart_query(best_raw_title, f"{preview_desc} {fallback_text}")
+        query, keywords, sq_list = build_smart_query(best_raw_title, f"{preview_desc} {fallback_text}")
 
     if not query:
         if "trendyol.com" in host:
@@ -817,15 +1199,16 @@ def extract_product_info(session: cffi_requests.Session, raw_url: str, fallback_
 
         cleaned_slug = re.sub(r"[-_]+", " ", unquote(slug)).strip()
         if cleaned_slug and not is_gibberish_query(cleaned_slug) and host not in ("ty.gl", "app.hb.biz", "amzn.eu"):
-            query, keywords = build_smart_query(cleaned_slug, fallback_text)
+            query, keywords, sq_list = build_smart_query(cleaned_slug, fallback_text)
 
     if not query and fallback_text and not is_gibberish_query(fallback_text):
-        query, keywords = build_smart_query(fallback_text)
+        query, keywords, sq_list = build_smart_query(fallback_text)
 
     return {
         "final_url": final_url,
         "canonical_name": best_raw_title or query,
         "search_query": query,
+        "search_queries": sq_list or generate_compact_search_queries(query),
         "trendyol_id": trendyol_id,
         "keywords": keywords,
         "must_have": extract_model_codes(query),
@@ -927,51 +1310,48 @@ def _parse_direct_page_html(html: str, url: str) -> list[dict]:
     return [{"store": host, "title": title, "price": min(found_prices), "link": url}]
 
 
-def _build_search_variants(query: str) -> list[str]:
-    variants = []
-    if not query:
-        return variants
-
-    def add(v: str):
-        v = re.sub(r"\s+", " ", v).strip()
-        if v and v not in variants:
-            variants.append(v)
-
-    add(query)
-    if "/" in query:
-        add(query.replace("/", " "))
-        add(re.sub(r"/\w+", "", query))
-
-    words = query.split()
-    if len(words) > 5:
-        short_q = " ".join(words[:5])
-        m_piece = re.search(r"\b(\d+\s*parça)\b", query, flags=re.IGNORECASE)
-        if m_piece and m_piece.group(1).lower() not in short_q.lower():
-            short_q = f"{short_q} {m_piece.group(1)}"
-        add(short_q)
-
-    return variants
+def get_product_search_queries(prod: dict) -> list[str]:
+    """Urune ait kisa, pazarlama kelimesiz arama sorgularini dondurur."""
+    base_q = (prod.get("search_query") or "").strip()
+    saved = list(prod.get("search_queries") or [])
+    return generate_compact_search_queries(base_q, saved)
 
 
-# ---------- 1. Katman: Hizli Tarayicilar ----------
+# ---------- 1. Katman: Hizli Tarayicilar (Coklu Kisa Sorgu Birlestirme) ----------
 
-def scan_akakce(session: cffi_requests.Session, query: str, ref_price: float | None, strict_filter: bool = True) -> list[dict]:
-    for q in _build_search_variants(query):
+def scan_akakce(session: cffi_requests.Session, queries: list[str], primary_q: str, ref_price: float | None, strict_filter: bool = True) -> list[dict]:
+    collected = []
+    # Ilk 4 kisa varyantin hepsinden sonuclari topla (orn: 'Philips XC8156/10', 'Philips XC8156', 'Philips 8156/10', 'Philips 8156')
+    for q in queries[:4]:
         try:
             url = f"https://www.akakce.com/arama/?q={quote_plus(q)}"
             resp = session.get(url, timeout=15, headers=TR_HEADERS)
             if resp.status_code == 200:
-                res = _parse_akakce_html(resp.text, query, ref_price, strict_filter=strict_filter)
-                if res:
-                    return res
+                collected.extend(_parse_akakce_html(resp.text, primary_q, ref_price, strict_filter=strict_filter))
         except Exception:
             pass
-    return []
+    # Ilk 3 sorgudan hic sonuc gelmediyse kalan yedek varyantlari dene (orn: 'Philips 8156')
+    if not collected and len(queries) > 4:
+        for q in queries[4:]:
+            try:
+                url = f"https://www.akakce.com/arama/?q={quote_plus(q)}"
+                resp = session.get(url, timeout=15, headers=TR_HEADERS)
+                if resp.status_code == 200:
+                    res = _parse_akakce_html(resp.text, primary_q, ref_price, strict_filter=strict_filter)
+                    if res:
+                        collected.extend(res)
+                        break
+            except Exception:
+                pass
+    return collected
 
 
-def scan_trendyol_search(session: cffi_requests.Session, query: str, ref_price: float | None, strict_filter: bool = True) -> list[dict]:
-    for q in _build_search_variants(query):
-        offers = []
+def scan_trendyol_search(session: cffi_requests.Session, queries: list[str], primary_q: str, ref_price: float | None, strict_filter: bool = True) -> list[dict]:
+    collected = []
+    for idx, q in enumerate(queries[:4]):
+        # Ilk 3 sorgudan sonuclari topla; 4. sorguyu sadece sonuc azsa calistir
+        if idx >= 3 and len(collected) >= 3:
+            break
         try:
             url = (
                 "https://public.trendyol.com/discovery-web-searchgw-service/v2/api/infinite-scroll/sr"
@@ -987,23 +1367,21 @@ def scan_trendyol_search(session: cffi_requests.Session, query: str, ref_price: 
                 if not price:
                     continue
                 if strict_filter:
-                    if is_accessory(title, query) or not matches_model_tokens(title, query):
+                    if is_accessory(title, primary_q) or not matches_model_tokens(title, primary_q):
                         continue
                     if ref_price and price < ref_price * 0.45:
                         continue
                 else:
-                    if not matches_brand(title, query):
+                    if not matches_brand(title, primary_q):
                         continue
                     if ref_price and price < ref_price * 0.30:
                         continue
                 item_url = item.get("url", "")
                 link = f"https://www.trendyol.com{item_url}" if item_url.startswith("/") else item_url
-                offers.append({"store": "Trendyol", "title": title, "price": price, "link": link})
-            if offers:
-                return offers
+                collected.append({"store": "Trendyol", "title": title, "price": price, "link": link})
         except Exception:
             pass
-    return []
+    return collected
 
 
 def scan_trendyol_detail(session: cffi_requests.Session, trendyol_id: str, url: str) -> tuple[list[dict], list[str]]:
@@ -1038,7 +1416,7 @@ def scan_trendyol_detail(session: cffi_requests.Session, trendyol_id: str, url: 
 
 
 def scan_direct_fast(session: cffi_requests.Session, url: str) -> list[dict]:
-    if not url or _is_country_redirect(url):
+    if not is_product_page_url(url):
         return []
     try:
         resp = session.get(url, timeout=15, headers=TR_HEADERS, cookies=TR_COOKIES)
@@ -1051,9 +1429,9 @@ def scan_direct_fast(session: cffi_requests.Session, url: str) -> list[dict]:
 
 # ---------- 2. Katman: Playwright (Gercek Chrome Yedek Motoru) ----------
 
-def scan_with_playwright(prod: dict, strict_filter: bool = True) -> list[dict]:
+def scan_with_playwright(prod: dict, queries: list[str], strict_filter: bool = True) -> list[dict]:
     offers = []
-    if not prod.get("search_query"):
+    if not queries:
         return []
     try:
         from playwright.sync_api import sync_playwright
@@ -1061,6 +1439,7 @@ def scan_with_playwright(prod: dict, strict_filter: bool = True) -> list[dict]:
         return []
 
     ref = prod.get("reference_price")
+    primary_q = queries[0]
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(
@@ -1077,23 +1456,23 @@ def scan_with_playwright(prod: dict, strict_filter: bool = True) -> list[dict]:
             )
             page = context.new_page()
 
-            for q in _build_search_variants(prod["search_query"])[:2]:
+            for q in queries[:3]:
                 try:
                     ak_url = f"https://www.akakce.com/arama/?q={quote_plus(q)}"
                     page.goto(ak_url, wait_until="domcontentloaded", timeout=25000)
                     page.wait_for_timeout(2500)
-                    res = _parse_akakce_html(page.content(), prod["search_query"], ref, strict_filter=strict_filter)
+                    res = _parse_akakce_html(page.content(), primary_q, ref, strict_filter=strict_filter)
                     if res:
                         offers.extend(res)
-                        break
                 except Exception:
                     pass
 
-            if prod.get("original_url") and not _is_country_redirect(prod["original_url"]):
+            direct_urls = [u for u in [prod.get("original_url", "")] + list(prod.get("extra_urls") or []) if is_product_page_url(u)]
+            for u in direct_urls[:3]:
                 try:
-                    page.goto(prod["original_url"], wait_until="domcontentloaded", timeout=25000)
+                    page.goto(u, wait_until="domcontentloaded", timeout=25000)
                     page.wait_for_timeout(3000)
-                    direct = _parse_direct_page_html(page.content(), prod["original_url"])
+                    direct = _parse_direct_page_html(page.content(), u)
                     for item in direct:
                         if not (ref and item["price"] < ref * 0.45):
                             item["store"] = f"{item['store']} (Tarayıcı)"
@@ -1109,35 +1488,39 @@ def scan_with_playwright(prod: dict, strict_filter: bool = True) -> list[dict]:
 
 
 def find_best_offers(session: cffi_requests.Session, prod: dict, state: dict) -> dict:
-    """
-    Tum kaynaklari tarar; GEMINI_API_KEY aktifse adaylari AI ile onaylar/elenenleri ayirir.
-    Donus: {"exact": [...], "alternatives": [...], "rejected": [...], "coupons": [...], "used_ai": bool}
-    """
     use_ai = bool(GEMINI_API_KEY)
     strict = not use_ai
     ref = prod.get("reference_price")
+    queries = get_product_search_queries(prod)
+    primary_q = queries[0] if queries else (prod.get("search_query") or "")
 
     raw_offers, coupons = [], []
 
-    if prod.get("search_query"):
-        raw_offers.extend(scan_akakce(session, prod["search_query"], ref, strict_filter=strict))
-        raw_offers.extend(scan_trendyol_search(session, prod["search_query"], ref, strict_filter=strict))
+    if queries:
+        raw_offers.extend(scan_akakce(session, queries, primary_q, ref, strict_filter=strict))
+        raw_offers.extend(scan_trendyol_search(session, queries, primary_q, ref, strict_filter=strict))
 
     if prod.get("trendyol_id"):
-        ty_offers, ty_coupons = scan_trendyol_detail(session, prod["trendyol_id"], prod["original_url"])
+        ty_url = prod.get("trendyol_url") or prod["original_url"]
+        ty_offers, ty_coupons = scan_trendyol_detail(session, prod["trendyol_id"], ty_url)
         raw_offers.extend(ty_offers)
         coupons.extend(ty_coupons)
-    elif prod.get("original_url") and not _is_country_redirect(prod["original_url"]):
-        raw_offers.extend(scan_direct_fast(session, prod["original_url"]))
+
+    all_direct_urls = [prod.get("original_url", "")] + list(prod.get("extra_urls") or [])
+    for u in all_direct_urls:
+        if not is_product_page_url(u):
+            continue
+        if prod.get("trendyol_id") and "trendyol.com" in u.lower():
+            continue
+        raw_offers.extend(scan_direct_fast(session, u))
 
     if not raw_offers:
-        raw_offers.extend(scan_with_playwright(prod, strict_filter=strict))
+        raw_offers.extend(scan_with_playwright(prod, queries, strict_filter=strict))
 
-    # Tekillestir ve fiyata gore sirala
     unique = []
     seen_keys = set()
     for o in sorted(raw_offers, key=lambda x: x["price"]):
-        key = (o["store"], round(o["price"], 2), o["link"])
+        key = (o["store"], round(o["price"], 2), normalize_url_for_compare(o["link"]) or o["link"])
         if key not in seen_keys:
             seen_keys.add(key)
             unique.append(o)
@@ -1153,11 +1536,10 @@ def find_best_offers(session: cffi_requests.Session, prod: dict, state: dict) ->
                 "used_ai": True,
             }
 
-    # AI yoksa veya gecici olarak yanit vermediyse kural tabanli siki filtreyle guvenli donus
     rule_exact = [
         o for o in unique
-        if not is_accessory(o["title"], prod["search_query"])
-        and matches_model_tokens(o["title"], prod["search_query"])
+        if not is_accessory(o["title"], primary_q)
+        and matches_model_tokens(o["title"], primary_q)
         and not (ref and o["price"] < ref * 0.45)
     ]
     return {
@@ -1170,6 +1552,13 @@ def find_best_offers(session: cffi_requests.Session, prod: dict, state: dict) ->
 
 
 # ---------- Kupon ve Sicak Firsat Takibi (AI Destekli) ----------
+
+def _coupon_hash_keys(prod: dict, prefix: str, suffix_data: str) -> tuple[str, str]:
+    uid = prod.get("uid") or str(prod["id"])
+    primary = hashlib.sha256(f"{prefix}:uid:{uid}:{suffix_data}".encode()).hexdigest()
+    legacy = hashlib.sha256(f"{prefix}:{prod['id']}:{suffix_data}".encode()).hexdigest()
+    return primary, legacy
+
 
 def _match_and_notify_coupon(state: dict, seen: set, source_name: str, text: str, link: str) -> None:
     low = text.lower()
@@ -1185,11 +1574,10 @@ def _match_and_notify_coupon(state: dict, seen: set, source_name: str, text: str
         if not keyword_hit and not (GEMINI_API_KEY and is_general_coupon):
             continue
 
-        c_hash = hashlib.sha256(f"{source_name}:{prod['id']}:{link}:{text[:80]}".encode()).hexdigest()
-        if c_hash in seen:
+        c_hash, legacy_hash = _coupon_hash_keys(prod, source_name, f"{link}:{text[:80]}")
+        if c_hash in seen or legacy_hash in seen:
             continue
 
-        # Ayni kuponu bir daha kontrol etmemek icin once goruldu olarak isaretle
         seen.add(c_hash)
         state["seen_coupons"].append(c_hash)
 
@@ -1199,7 +1587,6 @@ def _match_and_notify_coupon(state: dict, seen: set, source_name: str, text: str
             ev = ai_evaluate_coupon(prod, source_name, text)
             if ev is not None:
                 if not ev.get("relevant") or str(ev.get("probability", "")).lower() == "düşük":
-                    # Alakasiz firsat (orn. Philips ampul) -> kullaniciyi rahatsiz etme
                     continue
                 prob_badge = f" [AI İhtimal: {ev.get('probability', 'orta').upper()}]"
                 ai_comment = str(ev.get("comment", "")).strip()
@@ -1252,9 +1639,31 @@ def check_all_coupon_sources(session: cffi_requests.Session, state: dict) -> Non
 
 # ---------- Telegram Komutlari ----------
 
+def _send_product_list(state: dict) -> None:
+    if not state["products"]:
+        send_tg("Liste boş. Bir ürün linki veya /ekle komutu göndererek başla.")
+        return
+    lines = []
+    for p in state["products"]:
+        extra_cnt = len(p.get("extra_urls") or [])
+        link_badge = f" (+{extra_cnt} ek link)" if extra_cnt else ""
+        sq_list = get_product_search_queries(p)
+        sq_text = " | ".join(sq_list[:4]) if sq_list else (p.get("search_query") or "—")
+        lines.append(
+            f"#{p['id']} | {p.get('canonical_name') or p['search_query'] or '(İsim belirlenemedi)'}{link_badge}\n"
+            f"  Aramalar: {sq_text}\n"
+            f"  Güncel: {fmt_tl(p.get('last_price'))} ({p.get('last_store') or '—'})\n"
+            f"  En Düşük: {fmt_tl(p.get('lowest_price'))} | Hedef: {fmt_tl(p.get('target_price'))}\n"
+            f"  Kupon kelimeleri: {p.get('coupon_keywords') or '—'}"
+        )
+    send_tg("\n\n".join(lines))
+
+
 def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
     offset = state.get("last_update_id", 0) + 1
     data = tg_call("getUpdates", {"offset": offset, "timeout": 1})
+    requested_list = False
+
     for upd in data.get("result", []):
         state["last_update_id"] = max(state.get("last_update_id", 0), upd["update_id"])
         msg = upd.get("message") or {}
@@ -1270,27 +1679,18 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
                 f"Fiyat ve Kupon Takip Botu Aktif\n"
                 f"Yapay Zeka Denetimi: {ai_status}\n\n"
                 "• Link at (sonuna hedef fiyat yazabilirsin): https://... 15000\n"
+                "  (Pazarlama metinleri otomatik atılır, kısa model kodlarıyla çoklu arama yapılır;\n"
+                "   aynı ürünü tekrar atarsan mevcut kayıtla birleştirilir)\n"
                 "• /ekle Philips XC8156/10 — Link olmadan doğrudan model adıyla takip et\n"
-                "• /liste — Takip edilen ürünler\n"
+                "• /liste — Takip edilen ürünler ve arama sorguları\n"
                 "• /analiz 1 — AI ile ürünün tüm ilan ve ihtimallerini raporla\n"
                 "• /hedef 1 14500 — Hedef fiyat belirle\n"
                 "• /sorgu 1 Philips XC8156/10 — Arama adını düzelt ve yeniden tara\n"
-                "• /kupon 1 philips, xc8156, süpürge — Kupon kelimelerini ayarla\n"
-                "• /sil 1 2 — Bir veya birden fazla ürünü sil"
+                "• /kupon 1 philips, 8156, süpürge — Kupon kelimelerini ayarla\n"
+                "• /sil 1 2 — Ürünü sil (kalanlar otomatik 1, 2, 3... diye yeniden sıralanır)"
             )
         elif text.startswith("/liste"):
-            if not state["products"]:
-                send_tg("Liste boş. Bir ürün linki veya /ekle komutu göndererek başla.")
-            else:
-                lines = [
-                    f"#{p['id']} | {p.get('canonical_name') or p['search_query'] or '(İsim belirlenemedi)'}\n"
-                    f"  Sorgu: {p['search_query']}\n"
-                    f"  Güncel: {fmt_tl(p.get('last_price'))} ({p.get('last_store') or '—'})\n"
-                    f"  En Düşük: {fmt_tl(p.get('lowest_price'))} | Hedef: {fmt_tl(p.get('target_price'))}\n"
-                    f"  Kupon kelimeleri: {p.get('coupon_keywords') or '—'}"
-                    for p in state["products"]
-                ]
-                send_tg("\n\n".join(lines))
+            requested_list = True
         elif text.startswith("/analiz"):
             parts = text.split()
             if len(parts) >= 2 and parts[1].isdigit():
@@ -1312,31 +1712,57 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
             else:
                 raw_q = parts[1].strip()
                 ai_info = ai_parse_product(raw_q, "", "", raw_q)
-                q = ai_info["search_query"] if ai_info else raw_q
-                cname = (ai_info.get("canonical_name") if ai_info else None) or raw_q
-                kws = (ai_info.get("coupon_keywords") if ai_info else None) or build_smart_query(q)[1]
-                pid = state["next_id"]
-                state["next_id"] += 1
-                state["products"].append({
-                    "id": pid,
-                    "original_url": f"https://www.akakce.com/arama/?q={quote_plus(q)}",
+                if ai_info:
+                    q = ai_info["search_query"]
+                    sq_list = ai_info["search_queries"]
+                    cname = ai_info.get("canonical_name") or raw_q
+                    kws = ai_info.get("coupon_keywords") or build_smart_query(q)[1]
+                else:
+                    q, kws, sq_list = build_smart_query(raw_q)
+                    cname = raw_q
+
+                info = {
+                    "final_url": f"https://www.akakce.com/arama/?q={quote_plus(q)}",
                     "canonical_name": cname,
                     "search_query": q,
+                    "search_queries": sq_list,
+                    "trendyol_id": None,
+                    "keywords": kws,
                     "must_have": (ai_info.get("must_have") if ai_info else extract_model_codes(q)) or [],
                     "avoid": (ai_info.get("avoid") if ai_info else []) or [],
                     "ai_confidence": (ai_info.get("confidence") if ai_info else "rule"),
                     "ai_note": (ai_info.get("note") if ai_info else ""),
-                    "trendyol_id": None,
-                    "target_price": None,
-                    "reference_price": None,
-                    "lowest_price": None,
-                    "last_price": None,
-                    "last_store": None,
-                    "last_url": None,
-                    "coupon_keywords": kws,
-                    "fail_count": 0,
-                    "just_added": True,
-                })
+                }
+                dup = find_duplicate_product(state, info)
+                if dup is not None:
+                    merge_into_existing_product(dup, info, None)
+                else:
+                    pid = state["next_id"]
+                    state["next_id"] += 1
+                    state["products"].append({
+                        "id": pid,
+                        "uid": uuid.uuid4().hex[:12],
+                        "original_url": info["final_url"],
+                        "extra_urls": [],
+                        "canonical_name": info["canonical_name"],
+                        "search_query": info["search_query"],
+                        "search_queries": info["search_queries"],
+                        "queries_optimized": True,
+                        "must_have": info["must_have"],
+                        "avoid": info["avoid"],
+                        "ai_confidence": info["ai_confidence"],
+                        "ai_note": info["ai_note"],
+                        "trendyol_id": None,
+                        "target_price": None,
+                        "reference_price": None,
+                        "lowest_price": None,
+                        "last_price": None,
+                        "last_store": None,
+                        "last_url": None,
+                        "coupon_keywords": info["keywords"],
+                        "fail_count": 0,
+                        "just_added": True,
+                    })
         elif text.startswith("/hedef"):
             parts = text.split()
             if len(parts) >= 3 and parts[1].isdigit():
@@ -1356,16 +1782,30 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
                     if p["id"] == pid:
                         new_q = parts[2].strip()
                         ai_info = ai_parse_product(new_q, "", "", new_q)
-                        p["search_query"] = new_q
-                        p["canonical_name"] = (ai_info.get("canonical_name") if ai_info else None) or new_q
-                        p["must_have"] = (ai_info.get("must_have") if ai_info else extract_model_codes(new_q)) or []
-                        p["avoid"] = (ai_info.get("avoid") if ai_info else []) or []
-                        p["coupon_keywords"] = (ai_info.get("coupon_keywords") if ai_info else None) or build_smart_query(new_q)[1]
+                        if ai_info:
+                            p["search_query"] = ai_info["search_query"]
+                            p["search_queries"] = ai_info["search_queries"]
+                            p["canonical_name"] = ai_info.get("canonical_name") or new_q
+                            p["must_have"] = ai_info.get("must_have") or []
+                            p["avoid"] = ai_info.get("avoid") or []
+                            p["coupon_keywords"] = ai_info.get("coupon_keywords") or build_smart_query(new_q)[1]
+                        else:
+                            sq, kws, sq_list = build_smart_query(new_q)
+                            p["search_query"] = sq or new_q
+                            p["search_queries"] = sq_list or generate_compact_search_queries(new_q)
+                            p["canonical_name"] = new_q
+                            p["must_have"] = extract_model_codes(new_q)
+                            p["avoid"] = []
+                            p["coupon_keywords"] = kws
+                        p["queries_optimized"] = True
                         p["reference_price"] = None
                         p["lowest_price"] = None
                         p["last_price"] = None
                         p["just_added"] = True
-                        send_tg(f"#{pid} arama metni '{new_q}' olarak güncellendi, AI doğrulamasıyla yeniden taranıyor...")
+                        send_tg(
+                            f"#{pid} arama sorguları güncellendi: {' | '.join(p['search_queries'][:4])}\n"
+                            "AI doğrulamasıyla yeniden taranıyor..."
+                        )
                         break
             else:
                 send_tg("Kullanım: /sorgu 1 Philips XC8156/10")
@@ -1379,7 +1819,7 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
                         send_tg(f"#{pid} kupon kelimeleri güncellendi: {p['coupon_keywords']}")
                         break
             else:
-                send_tg("Kullanım: /kupon 1 philips, xc8156, süpürge, küçük ev aletleri")
+                send_tg("Kullanım: /kupon 1 philips, 8156, süpürge, küçük ev aletleri")
         elif text.startswith("/sil"):
             parts = text.split()[1:]
             ids_to_del = {int(x) for x in parts if x.isdigit()}
@@ -1403,28 +1843,56 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
 
                 fallback_title = clean_share_text(text, url_match.group(1))
                 info = extract_product_info(session, raw_url, fallback_text=fallback_title)
-                pid = state["next_id"]
-                state["next_id"] += 1
-                state["products"].append({
-                    "id": pid,
-                    "original_url": info["final_url"],
-                    "canonical_name": info["canonical_name"],
-                    "search_query": info["search_query"],
-                    "must_have": info["must_have"],
-                    "avoid": info["avoid"],
-                    "ai_confidence": info["ai_confidence"],
-                    "ai_note": info["ai_note"],
-                    "trendyol_id": info["trendyol_id"],
-                    "target_price": target,
-                    "reference_price": None,
-                    "lowest_price": None,
-                    "last_price": None,
-                    "last_store": None,
-                    "last_url": None,
-                    "coupon_keywords": info["keywords"],
-                    "fail_count": 0,
-                    "just_added": True,
-                })
+
+                dup = find_duplicate_product(state, info)
+                if dup is not None:
+                    merge_into_existing_product(dup, info, target)
+                else:
+                    pid = state["next_id"]
+                    state["next_id"] += 1
+                    ty_url = info["final_url"] if (info["trendyol_id"] and "trendyol.com" in info["final_url"].lower()) else None
+                    state["products"].append({
+                        "id": pid,
+                        "uid": uuid.uuid4().hex[:12],
+                        "original_url": info["final_url"],
+                        "extra_urls": [],
+                        "trendyol_url": ty_url,
+                        "canonical_name": info["canonical_name"],
+                        "search_query": info["search_query"],
+                        "search_queries": info["search_queries"],
+                        "queries_optimized": True,
+                        "must_have": info["must_have"],
+                        "avoid": info["avoid"],
+                        "ai_confidence": info["ai_confidence"],
+                        "ai_note": info["ai_note"],
+                        "trendyol_id": info["trendyol_id"],
+                        "target_price": target,
+                        "reference_price": None,
+                        "lowest_price": None,
+                        "last_price": None,
+                        "last_store": None,
+                        "last_url": None,
+                        "coupon_keywords": info["keywords"],
+                        "fail_count": 0,
+                        "just_added": True,
+                    })
+
+    # Bosluklari kapat (1, 2, 3...)
+    reindex_changes = reindex_products(state)
+    if reindex_changes and not requested_list:
+        shift_lines = "\n".join(
+            f"• #{old_i} → #{new_i} | {name}"
+            for old_i, new_i, name in reindex_changes
+        )
+        send_tg(f"Sıra numaraları güncellendi:\n{shift_lines}")
+
+    # Eski uzun aciklamali urunler varsa tek seferlik otomatik kisa sorguya cevir
+    opt_notes = optimize_existing_products(state)
+    if opt_notes and not requested_list:
+        send_tg("Mevcut ürünlerin arama sorguları sadeleştirildi:\n" + "\n".join(opt_notes))
+
+    if requested_list:
+        _send_product_list(state)
 
 
 # ---------- Ana Tarama Dongusu ----------
@@ -1434,11 +1902,12 @@ def _send_analysis_report(p: dict, scan_res: dict) -> None:
     alts = scan_res["alternatives"]
     rejected = scan_res["rejected"]
     name = p.get("canonical_name") or p["search_query"]
+    sq_list = get_product_search_queries(p)
 
     lines = [
         f"AI ÜRÜN ANALİZ RAPORU (#{p['id']})",
         f"Hedef Ürün: {name}",
-        f"Arama Sorgusu: {p['search_query']}",
+        f"Kullanılan Kısa Aramalar: {' | '.join(sq_list[:4])}",
     ]
     if p.get("must_have"):
         lines.append(f"Zorunlu Kriterler: {', '.join(p['must_have'])}")
@@ -1477,11 +1946,14 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
 
     for p in state["products"]:
         force_analysis = p.pop("force_analysis", False)
+        is_merged = p.pop("just_merged", False)
+        merge_notes = p.pop("merge_notes", [])
         scan_res = find_best_offers(session, p, state)
         offers = scan_res["exact"]
         alternatives = scan_res["alternatives"]
         rejected = scan_res["rejected"]
         coupons = scan_res["coupons"]
+        sq_list = get_product_search_queries(p)
 
         if force_analysis:
             _send_analysis_report(p, scan_res)
@@ -1498,9 +1970,17 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
                     )
                     alt_block = f"\n\nAI'ın bulduğu yakın ihtimaller:\n{alt_lines}"
                 send_tg(
-                    f"Ürün #{p['id']} eklendi ancak '{name_hint}' için birebir eşleşen ilan onaylanamadı."
+                    f"Ürün #{p['id']} eklendi ancak '{name_hint}' için birebir eşleşen ilan onaylanamadı.\n"
+                    f"Denenen kısa aramalar: {' | '.join(sq_list[:4])}"
                     f"{alt_block}\n\n"
                     f"Model adını netleştirip yeniden taratmak için: /sorgu {p['id']} Marka Model Adı"
+                )
+            elif is_merged:
+                send_tg(
+                    f"Mevcut ürünle birleştirildi (#{p['id']}) — yeni numara açılmadı.\n"
+                    f"Ürün: {p.get('canonical_name') or p['search_query']}\n"
+                    f"İşlem: {', '.join(merge_notes)}\n"
+                    f"Son bilinen fiyat: {fmt_tl(p.get('last_price'))} ({p.get('last_store') or '—'})"
                 )
             elif p["fail_count"] == 5:
                 send_tg(f"UYARI: #{p['id']} ({p['search_query']}) 5 kez üst üste onaylı ilan bulamadı.")
@@ -1549,13 +2029,27 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
             send_tg(
                 f"Takibe alındı (#{p['id']}){ai_tag}\n"
                 f"Ürün: {p.get('canonical_name') or p['search_query']}\n"
-                f"Arama sorgusu: {p['search_query']}\n"
+                f"Kısa aramalar: {' | '.join(sq_list[:4])}\n"
                 f"Hedef fiyat: {fmt_tl(target)}\n"
                 f"Kupon kelimeleri: {p['coupon_keywords']}\n\n"
                 f"Onaylanan en iyi fiyatlar:\n{top_lines}"
                 f"{notes_block}\n\n"
                 f"En ucuz link: {best['link']}\n"
                 f"(Detaylı kontrol için /analiz {p['id']})"
+            )
+        elif is_merged:
+            top_lines = "\n".join(
+                f"• {o['store']}: {fmt_tl(o['price'])} — {o['title'][:45]}"
+                for o in offers[:4]
+            )
+            send_tg(
+                f"Bu ürün zaten listede (#{p['id']}) — yeni numara açılmadı, birleştirildi.\n"
+                f"Ürün: {p.get('canonical_name') or p['search_query']}\n"
+                f"Kısa aramalar: {' | '.join(sq_list[:4])}\n"
+                f"İşlem: {', '.join(merge_notes)}\n"
+                f"Hedef fiyat: {fmt_tl(target)}\n\n"
+                f"Güncel en iyi fiyatlar:\n{top_lines}\n\n"
+                f"En ucuz link: {best['link']}"
             )
         else:
             reasons = []
@@ -1581,13 +2075,13 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
                 )
 
         for c_text in coupons:
-            c_hash = hashlib.sha256(f"ty:{p['id']}:{c_text}".encode()).hexdigest()
-            if c_hash not in seen:
+            c_hash, legacy_hash = _coupon_hash_keys(p, "ty", c_text)
+            if c_hash not in seen and legacy_hash not in seen:
                 seen.add(c_hash)
                 state["seen_coupons"].append(c_hash)
                 send_tg(
                     f"MAĞAZA KUPONU (#{p['id']} - {p.get('canonical_name') or p['search_query']})\n"
-                    f"{c_text}\nLink: {p['original_url']}"
+                    f"{c_text}\nLink: {p.get('trendyol_url') or p['original_url']}"
                 )
 
     check_all_coupon_sources(session, state)
