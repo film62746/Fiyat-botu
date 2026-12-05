@@ -1,6 +1,6 @@
 {
-  "last_update_id": 534829873,
-  "next_id": 4,
+  "last_update_id": 534829874,
+  "next_id": 5,
   "products": [
     {
       "id": 3,
@@ -15,7 +15,22 @@
       "last_url": "https://www.akakce.com/tencere/en-ucuz-tefal-titanyum-ingenio-unlimited-6x-12-parca-buyuk-tava-seti-fiyati,757591526.html",
       "coupon_keywords": "tefal, ingenio, unlimitedone",
       "fail_count": 0,
-      "updated_at": "2026-12-05T21:58:10.163175+00:00"
+      "updated_at": "2026-12-05T22:07:35.372679+00:00"
+    },
+    {
+      "id": 4,
+      "original_url": "https://www.trendyol.com/philips/8000-serisi-aqua-kablosuz-dik-supurge-360-emis-led-baslik-80-dk-ya-kadar-kullanim-xc8156-10-p-1177879161",
+      "search_query": "Philips 8000 Serisi Aqua Kablosuz Dik Süpürge 360 Emiş LED",
+      "trendyol_id": "1177879161",
+      "target_price": null,
+      "reference_price": 27450.002,
+      "lowest_price": 27450.002,
+      "last_price": 27450.002,
+      "last_store": "Akakçe En Ucuz",
+      "last_url": "https://www.akakce.com/dikey-supurge/en-ucuz-philips-8000-serisi-aqua-plus-kablosuz-dik-supurge-islak-kuru-temizlik-ozelligi-ile-kullanim-kolayligi-siyah-fiyati,1473077557.html",
+      "coupon_keywords": "philips, 8000, serisi, aqua",
+      "fail_count": 0,
+      "updated_at": "2026-12-05T22:07:36.738083+00:00"
     }
   ],
   "seen_coupons": [
