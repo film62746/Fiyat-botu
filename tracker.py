@@ -36,9 +36,30 @@ TR_COOKIES = {
     "language": "tr",
 }
 
+SOCIAL_BOT_AGENTS = [
+    "TelegramBot (like TwitterBot)",
+    "WhatsApp/2.23.20.0",
+    "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+]
+
+BAD_TITLE_PHRASES = (
+    "select country",
+    "country selection",
+    "just a moment",
+    "access denied",
+    "attention required",
+    "robot",
+    "captcha",
+    "403 forbidden",
+    "404 not found",
+    "page not found",
+    "sayfa bulunamadı",
+    "giriş yap",
+)
+
 BAD_SLUGS = {
     "en select country", "select country", "country", "login", "giris",
-    "uyelik", "sepet", "home", "index", "tr", "en", "",
+    "uyelik", "sepet", "home", "index", "tr", "en", "trendyol", "hepsiburada", "",
 }
 
 NEGATIVE_KEYWORDS = {
@@ -94,11 +115,65 @@ def is_accessory(title: str, query: str) -> bool:
 
 
 def matches_model_tokens(title: str, query: str) -> bool:
+    # Sorguda 3+ haneli model kodu varsa (orn: XC8156, 8156) baslikta gecmesini zorunlu tut
     tokens = [t.lower() for t in re.findall(r"[a-zA-Z]*\d{3,}[a-zA-Z]*", query)]
+    compact = re.sub(r"[^a-z0-9]", "", title.lower())
+    if tokens and not all(tok in compact for tok in tokens):
+        return False
+
+    # Marka adinin (ilk kelime, 3+ harf) baslikta gecmesini kontrol et
+    words = [w.lower() for w in re.findall(r"[a-zA-ZğüşöçıİĞÜŞÖÇ]+", query) if len(w) >= 3]
+    if words:
+        brand = words[0]
+        if brand not in title.lower():
+            return False
+    return True
+
+
+def is_gibberish_query(text: str) -> bool:
+    """'25l4ri4o 25q1bx32' gibi kisa link hash kodlarini urun adi sanmayi engeller."""
+    s = text.strip().lower()
+    if not s or s in BAD_SLUGS:
+        return True
+    if any(bad in s for bad in BAD_TITLE_PHRASES):
+        return True
+    tokens = s.split()
     if not tokens:
         return True
-    compact = re.sub(r"[^a-z0-9]", "", title.lower())
-    return all(tok in compact for tok in tokens)
+    # Tum kelimeler hem harf hem rakam iceren rastgele kisa kodlar gibiyse reddet
+    alnum_mixed = [t for t in tokens if re.search(r"[a-z]", t) and re.search(r"\d", t)]
+    if len(alnum_mixed) == len(tokens):
+        return True
+    return False
+
+
+def clean_product_title(raw_title: str) -> str:
+    """og:title / sayfa basligindan magaza eklerini temizleyip net arama metni uretir."""
+    if not raw_title:
+        return ""
+    s = raw_title.strip()
+    if any(bad in s.lower() for bad in BAD_TITLE_PHRASES):
+        return ""
+
+    # Magaza son eklerini temizle
+    suffix_patterns = [
+        r"\s*[-|•]\s*Fiyat[ıi].*$",
+        r"\s*[-|•]\s*Trendyol.*$",
+        r"\s*[-|•]\s*Hepsiburada.*$",
+        r"\s*[-|•]\s*n11\.?com?.*$",
+        r"\s*[:|\-]\s*Amazon\.com\.tr.*$",
+        r"\s*[-|•]\s*Akakçe.*$",
+        r"Trendyol['’]?a\s+özel.*$",
+        r"En\s+Ucuz\s+Fiyatları.*$",
+    ]
+    for pat in suffix_patterns:
+        s = re.sub(pat, "", s, flags=re.IGNORECASE)
+
+    s = re.sub(r"[^\w\s/\-ğüşöçıİĞÜŞÖÇ+]", " ", s)
+    s = re.sub(r"\s+-\s+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    tokens = s.split()
+    return " ".join(tokens[:10]) if len(tokens) >= 2 else ""
 
 
 def clean_share_text(text: str, raw_url: str) -> str:
@@ -114,10 +189,7 @@ def clean_share_text(text: str, raw_url: str) -> str:
     ]
     for pat in noise_patterns:
         cleaned = re.sub(pat, " ", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"[^\w\s/\-ğüşöçıİĞÜŞÖÇ]", " ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    tokens = cleaned.split()
-    return " ".join(tokens[:7]) if len(tokens) >= 2 else ""
+    return clean_product_title(cleaned)
 
 
 # ---------- Telegram Iletisimi ----------
@@ -137,7 +209,7 @@ def send_tg(text: str) -> None:
     })
 
 
-# ---------- Link Cozumleme (Yurt Disi IP / select-country Korumali) ----------
+# ---------- Link Cozumleme (Telegram Onizleme Botu + Yurt Disi Korumasi) ----------
 
 def _is_country_redirect(url: str) -> bool:
     low = url.lower()
@@ -156,6 +228,79 @@ def _extract_nested_url(url: str) -> str | None:
             if cand.startswith("/") and "trendyol.com" in parsed.netloc.lower():
                 return f"https://www.trendyol.com{cand}"
     return None
+
+
+def fetch_social_preview_metadata(raw_url: str) -> dict:
+    """
+    Telegram'in kendi link onizleme kimligiyle (TelegramBot) sayfayi acar.
+    ty.gl / app.hb.biz gibi kisa linkler yurt disi IP'lerde bile og:title ve gercek urun URL'sini verir.
+    """
+    result = {"title": "", "url": "", "trendyol_id": None}
+
+    for ua in SOCIAL_BOT_AGENTS:
+        try:
+            resp = cffi_requests.get(
+                raw_url,
+                headers={
+                    "User-Agent": ua,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "tr-TR,tr;q=0.9",
+                },
+                cookies=TR_COOKIES,
+                allow_redirects=True,
+                timeout=15,
+            )
+            final_u = str(resp.url)
+            if not resp.text:
+                continue
+
+            soup = BeautifulSoup(resp.text, "html.parser")
+
+            # 1) og:url veya canonical URL
+            og_url_el = (
+                soup.find("meta", property="og:url")
+                or soup.find("link", rel="canonical")
+            )
+            cand_url = ""
+            if og_url_el:
+                cand_url = og_url_el.get("content") or og_url_el.get("href") or ""
+            if not cand_url and not _is_country_redirect(final_u):
+                cand_url = final_u
+
+            # 2) Trendyol product ID
+            ty_id = None
+            for haystack in (cand_url, final_u, resp.text[:40000]):
+                if not haystack:
+                    continue
+                m = re.search(r"-p-(\d{5,})", haystack)
+                if m:
+                    ty_id = m.group(1)
+                    break
+
+            # 3) og:title / twitter:title / <title>
+            raw_title = ""
+            for attr, val in (("property", "og:title"), ("name", "twitter:title"), ("name", "title")):
+                meta = soup.find("meta", attrs={attr: val})
+                if meta and meta.get("content"):
+                    raw_title = meta["content"].strip()
+                    break
+            if not raw_title and soup.title and soup.title.string:
+                raw_title = soup.title.string.strip()
+
+            cleaned_title = clean_product_title(raw_title)
+            if cleaned_title and not is_gibberish_query(cleaned_title):
+                result["title"] = cleaned_title
+                result["url"] = cand_url or raw_url
+                result["trendyol_id"] = ty_id
+                return result
+
+            if ty_id and not result["trendyol_id"]:
+                result["trendyol_id"] = ty_id
+                result["url"] = cand_url or final_u
+        except Exception:
+            continue
+
+    return result
 
 
 def resolve_url(session: cffi_requests.Session, url: str) -> str:
@@ -185,12 +330,10 @@ def resolve_url(session: cffi_requests.Session, url: str) -> str:
                 break
             best_url = next_url
             current = next_url
-            # Trendyol gercek urun linkine ulastiysak daha fazla yonlendirme izleme
             if "trendyol.com" in next_url.lower() and re.search(r"-p-\d+", next_url):
                 return next_url
             continue
 
-        # Yonlendirme yoksa (200) HTML icinde gercek urun linki var mi bak (ty.gl / app.hb.biz)
         if resp.status_code == 200 and resp.text:
             m = re.search(r"https?://(?:www\.)?trendyol\.com/[^\"'\s<>]+-p-\d+[^\"'\s<>]*", resp.text)
             if m:
@@ -204,50 +347,35 @@ def resolve_url(session: cffi_requests.Session, url: str) -> str:
 
 
 def extract_product_info(session: cffi_requests.Session, raw_url: str, fallback_text: str = "") -> dict:
-    final_url = resolve_url(session, raw_url)
+    # 1) Oncelikle Telegram'in yaptigi gibi sosyal onizleme meta verisini cek (ty.gl icin en saglam yol)
+    preview = fetch_social_preview_metadata(raw_url)
+    preview_title = preview["title"]
+    preview_url = preview["url"]
+    trendyol_id = preview["trendyol_id"]
+
+    # 2) Gerekirse normal yonlendirme cozumlemesi yap
+    final_url = preview_url if (preview_url and not _is_country_redirect(preview_url)) else resolve_url(session, raw_url)
     parsed = urlparse(final_url)
     path = parsed.path.strip("/")
     host = parsed.netloc.lower()
-    trendyol_id = None
 
-    if "trendyol.com" in host:
+    if not trendyol_id and "trendyol.com" in host:
         m = re.search(r"-p-(\d+)", path)
         if m:
             trendyol_id = m.group(1)
-        parts = [pt for pt in path.split("/") if pt and pt.lower() not in ("en", "tr")]
-        slug = re.sub(r"-p-\d+.*$", "", " ".join(parts[:2]))
-    elif "hepsiburada.com" in host:
-        slug = re.sub(r"-p(m)?-[a-zA-Z0-9]+.*$", "", path.split("/")[-1])
-    elif "n11.com" in host:
-        slug = re.sub(r"-\d+$", "", path.split("/")[-1])
-    elif "akakce.com" in host:
-        slug = re.sub(r",?\d+\.html.*$", "", path.split("/")[-1])
-    elif "amazon.com.tr" in host:
-        parts = path.split("/")
-        slug = parts[0] if len(parts) > 1 and parts[1] == "dp" else path
-    else:
-        slug = path.split("/")[-1]
 
-    cleaned = re.sub(r"[-_/]+", " ", unquote(slug)).strip()
-    tokens = cleaned.split()
-    query = " ".join(tokens[:7]) if tokens else ""
+    query = ""
 
-    # URL'den anlamli urun adi cikmadiysa (orn. kisa link veya select-country) paylas metnini kullan
-    is_bad = (
-        query.lower() in BAD_SLUGS
-        or "select country" in query.lower()
-        or len(tokens) < 2
-        or host in ("ty.gl", "app.hb.biz", "amzn.eu")
-    )
-    if is_bad and fallback_text:
-        query = fallback_text
-        tokens = query.split()
+    # Oncelik 1: Sosyal onizlemeden gelen gercek urun basligi (orn: TEFAL Ingenio UnlimitedOne 6X...)
+    if preview_title and not is_gibberish_query(preview_title):
+        query = preview_title
 
-    # Hala bos veya kotuyse Trendyol API'den urun adini cekmeyi dene
-    if (not query or query.lower() in BAD_SLUGS) and trendyol_id:
+    # Oncelik 2: Trendyol urun ID'si bulunduysa dogrudan API'den tam adini cek
+    if not query and trendyol_id:
         try:
             r = session.get(
-                f"https://public.trendyol.com/discovery-web-productgw-service/api/productDetail/{trendyol_id}",
+                f"https://public.trendyol.com/discovery-web-productgw-service/api/productDetail/{trendyol_id}"
+                "?storefrontId=1&culture=tr-TR",
                 headers=TR_HEADERS,
                 cookies=TR_COOKIES,
                 timeout=12,
@@ -256,16 +384,42 @@ def extract_product_info(session: cffi_requests.Session, raw_url: str, fallback_
                 res = r.json().get("result", {})
                 brand = (res.get("brand") or {}).get("name", "")
                 name = res.get("name", "")
-                full = f"{brand} {name}".strip()
-                if full:
-                    tokens = full.split()
-                    query = " ".join(tokens[:7])
+                cand = clean_product_title(f"{brand} {name}".strip())
+                if cand and not is_gibberish_query(cand):
+                    query = cand
         except Exception:
             pass
 
+    # Oncelik 3: URL slug'indan cikar
     if not query:
-        query = raw_url
+        if "trendyol.com" in host:
+            parts = [pt for pt in path.split("/") if pt and pt.lower() not in ("en", "tr")]
+            slug = re.sub(r"-p-\d+.*$", "", " ".join(parts[:2]))
+        elif "hepsiburada.com" in host:
+            slug = re.sub(r"-p(m)?-[a-zA-Z0-9]+.*$", "", path.split("/")[-1])
+        elif "n11.com" in host:
+            slug = re.sub(r"-\d+$", "", path.split("/")[-1])
+        elif "akakce.com" in host:
+            slug = re.sub(r",?\d+\.html.*$", "", path.split("/")[-1])
+        elif "amazon.com.tr" in host:
+            parts = path.split("/")
+            slug = parts[0] if len(parts) > 1 and parts[1] == "dp" else path
+        else:
+            slug = path.split("/")[-1]
 
+        cleaned_slug = re.sub(r"[-_/]+", " ", unquote(slug)).strip()
+        slug_cand = " ".join(cleaned_slug.split()[:7])
+        if slug_cand and not is_gibberish_query(slug_cand) and host not in ("ty.gl", "app.hb.biz", "amzn.eu"):
+            query = slug_cand
+
+    # Oncelik 4: Kullanicinin linkle birlikte attigi paylasim metni
+    if not query and fallback_text and not is_gibberish_query(fallback_text):
+        query = fallback_text
+
+    if not query:
+        query = ""
+
+    tokens = query.split()
     keywords = ", ".join(t.lower() for t in tokens[:4] if len(t) > 2)
 
     return {
@@ -360,40 +514,68 @@ def _parse_direct_page_html(html: str, url: str) -> list[dict]:
 # ---------- 1. Katman: Hizli Tarayicilar ----------
 
 def scan_akakce(session: cffi_requests.Session, query: str, ref_price: float | None) -> list[dict]:
-    try:
-        url = f"https://www.akakce.com/arama/?q={quote_plus(query)}"
-        resp = session.get(url, timeout=15, headers=TR_HEADERS)
-        if resp.status_code == 200:
-            return _parse_akakce_html(resp.text, query, ref_price)
-    except Exception:
-        pass
+    if not query:
+        return []
+    queries_to_try = [query]
+    words = query.split()
+    if len(words) > 5:
+        short_q = " ".join(words[:5])
+        m_piece = re.search(r"\b(\d+\s*parça)\b", query, flags=re.IGNORECASE)
+        if m_piece and m_piece.group(1).lower() not in short_q.lower():
+            short_q = f"{short_q} {m_piece.group(1)}"
+        queries_to_try.append(short_q)
+
+    for q in queries_to_try:
+        try:
+            url = f"https://www.akakce.com/arama/?q={quote_plus(q)}"
+            resp = session.get(url, timeout=15, headers=TR_HEADERS)
+            if resp.status_code == 200:
+                res = _parse_akakce_html(resp.text, q, ref_price)
+                if res:
+                    return res
+        except Exception:
+            pass
     return []
 
 
 def scan_trendyol_search(session: cffi_requests.Session, query: str, ref_price: float | None) -> list[dict]:
-    offers = []
-    try:
-        url = (
-            "https://public.trendyol.com/discovery-web-searchgw-service/v2/api/infinite-scroll/sr"
-            f"?q={quote_plus(query)}&sst=PRICE_BY_ASC&pi=1&storefrontId=1&culture=tr-TR"
-        )
-        resp = session.get(url, timeout=15, headers=TR_HEADERS, cookies=TR_COOKIES)
-        if resp.status_code != 200:
-            return []
-        for item in resp.json().get("result", {}).get("products", [])[:20]:
-            title = f"{item.get('brand', {}).get('name', '')} {item.get('name', '')}".strip()
-            price_obj = item.get("price", {})
-            price = parse_turkish_price(price_obj.get("discountedPrice") or price_obj.get("sellingPrice"))
-            if not price or is_accessory(title, query) or not matches_model_tokens(title, query):
+    if not query:
+        return []
+    queries_to_try = [query]
+    words = query.split()
+    if len(words) > 5:
+        short_q = " ".join(words[:5])
+        m_piece = re.search(r"\b(\d+\s*parça)\b", query, flags=re.IGNORECASE)
+        if m_piece and m_piece.group(1).lower() not in short_q.lower():
+            short_q = f"{short_q} {m_piece.group(1)}"
+        queries_to_try.append(short_q)
+
+    for q in queries_to_try:
+        offers = []
+        try:
+            url = (
+                "https://public.trendyol.com/discovery-web-searchgw-service/v2/api/infinite-scroll/sr"
+                f"?q={quote_plus(q)}&sst=PRICE_BY_ASC&pi=1&storefrontId=1&culture=tr-TR"
+            )
+            resp = session.get(url, timeout=15, headers=TR_HEADERS, cookies=TR_COOKIES)
+            if resp.status_code != 200:
                 continue
-            if ref_price and price < ref_price * 0.45:
-                continue
-            item_url = item.get("url", "")
-            link = f"https://www.trendyol.com{item_url}" if item_url.startswith("/") else item_url
-            offers.append({"store": "Trendyol", "title": title, "price": price, "link": link})
-    except Exception:
-        pass
-    return offers
+            for item in resp.json().get("result", {}).get("products", [])[:20]:
+                title = f"{item.get('brand', {}).get('name', '')} {item.get('name', '')}".strip()
+                price_obj = item.get("price", {})
+                price = parse_turkish_price(price_obj.get("discountedPrice") or price_obj.get("sellingPrice"))
+                if not price or is_accessory(title, q) or not matches_model_tokens(title, q):
+                    continue
+                if ref_price and price < ref_price * 0.45:
+                    continue
+                item_url = item.get("url", "")
+                link = f"https://www.trendyol.com{item_url}" if item_url.startswith("/") else item_url
+                offers.append({"store": "Trendyol", "title": title, "price": price, "link": link})
+            if offers:
+                return offers
+        except Exception:
+            pass
+    return []
 
 
 def scan_trendyol_detail(session: cffi_requests.Session, trendyol_id: str, url: str) -> tuple[list[dict], list[str]]:
@@ -426,6 +608,8 @@ def scan_trendyol_detail(session: cffi_requests.Session, trendyol_id: str, url: 
 
 
 def scan_direct_fast(session: cffi_requests.Session, url: str) -> list[dict]:
+    if not url or _is_country_redirect(url):
+        return []
     try:
         resp = session.get(url, timeout=15, headers=TR_HEADERS, cookies=TR_COOKIES)
         if resp.status_code == 200 and not _is_country_redirect(str(resp.url)):
@@ -440,6 +624,8 @@ def scan_direct_fast(session: cffi_requests.Session, url: str) -> list[dict]:
 def scan_with_playwright(prod: dict) -> list[dict]:
     """Hizli tarama engellenirse gercek Chromium acip sayfayi insan gibi okur."""
     offers = []
+    if not prod.get("search_query"):
+        return []
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -470,7 +656,7 @@ def scan_with_playwright(prod: dict) -> list[dict]:
             except Exception:
                 pass
 
-            if not _is_country_redirect(prod["original_url"]):
+            if prod.get("original_url") and not _is_country_redirect(prod["original_url"]):
                 try:
                     page.goto(prod["original_url"], wait_until="domcontentloaded", timeout=25000)
                     page.wait_for_timeout(3000)
@@ -493,14 +679,15 @@ def find_best_offers(session: cffi_requests.Session, prod: dict) -> tuple[list[d
     all_offers, coupons = [], []
     ref = prod.get("reference_price")
 
-    all_offers.extend(scan_akakce(session, prod["search_query"], ref))
-    all_offers.extend(scan_trendyol_search(session, prod["search_query"], ref))
+    if prod.get("search_query"):
+        all_offers.extend(scan_akakce(session, prod["search_query"], ref))
+        all_offers.extend(scan_trendyol_search(session, prod["search_query"], ref))
 
     if prod.get("trendyol_id"):
         ty_offers, ty_coupons = scan_trendyol_detail(session, prod["trendyol_id"], prod["original_url"])
         all_offers.extend(ty_offers)
         coupons.extend(ty_coupons)
-    elif not _is_country_redirect(prod["original_url"]):
+    elif prod.get("original_url") and not _is_country_redirect(prod["original_url"]):
         all_offers.extend(scan_direct_fast(session, prod["original_url"]))
 
     if not all_offers:
@@ -586,19 +773,19 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
             send_tg(
                 "Fiyat ve Kupon Takip Botu Aktif\n\n"
                 "• Link at (sonuna hedef fiyat yazabilirsin): https://... 15000\n"
-                "• /ekle Philips XC8156 10 — Link olmadan doğrudan model adıyla takip et\n"
+                "• /ekle Tefal Ingenio UnlimitedOne 6X 12 Parça — Link olmadan model adıyla takip et\n"
                 "• /liste — Takip edilen ürünler\n"
                 "• /hedef 1 14500 — Hedef fiyat belirle\n"
                 "• /sorgu 1 Philips XC8156 10 — Arama adını düzelt ve yeniden tara\n"
                 "• /kupon 1 philips, süpürge, küçük ev aletleri — Kupon kelimelerini ayarla\n"
-                "• /sil 1 — Ürünü sil"
+                "• /sil 1 2 — Bir veya birden fazla ürünü sil"
             )
         elif text.startswith("/liste"):
             if not state["products"]:
-                send_tg("Liste boş. Bir ürün linki göndererek başla.")
+                send_tg("Liste boş. Bir ürün linki veya /ekle komutu göndererek başla.")
             else:
                 lines = [
-                    f"#{p['id']} | {p['search_query']}\n"
+                    f"#{p['id']} | {p['search_query'] or '(İsim belirlenemedi)'}\n"
                     f"  Güncel: {fmt_tl(p.get('last_price'))} ({p.get('last_store') or '—'})\n"
                     f"  En Düşük: {fmt_tl(p.get('lowest_price'))} | Hedef: {fmt_tl(p.get('target_price'))}\n"
                     f"  Kupon kelimeleri: {p.get('coupon_keywords') or '—'}"
@@ -608,7 +795,7 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
         elif text.startswith("/ekle"):
             parts = text.split(maxsplit=1)
             if len(parts) < 2 or not parts[1].strip():
-                send_tg("Kullanım: /ekle Philips XC8156 10")
+                send_tg("Kullanım: /ekle Tefal Ingenio UnlimitedOne 6X 12 Parça")
             else:
                 q = parts[1].strip()
                 pid = state["next_id"]
@@ -669,20 +856,21 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> None:
             else:
                 send_tg("Kullanım: /kupon 1 philips, süpürge, küçük ev aletleri")
         elif text.startswith("/sil"):
-            parts = text.split()
-            if len(parts) >= 2 and parts[1].isdigit():
-                pid = int(parts[1])
-                before = len(state["products"])
-                state["products"] = [p for p in state["products"] if p["id"] != pid]
-                if len(state["products"]) < before:
-                    send_tg(f"#{pid} takipten çıkarıldı.")
+            parts = text.split()[1:]
+            ids_to_del = {int(x) for x in parts if x.isdigit()}
+            if not ids_to_del:
+                send_tg("Kullanım: /sil 1 (veya /sil 1 2)")
             else:
-                send_tg("Kullanım: /sil 1")
+                removed = [p["id"] for p in state["products"] if p["id"] in ids_to_del]
+                state["products"] = [p for p in state["products"] if p["id"] not in ids_to_del]
+                if removed:
+                    send_tg(", ".join(f"#{i}" for i in removed) + " takipten çıkarıldı.")
+                else:
+                    send_tg("Belirtilen numara listede bulunamadı. Kontrol için /liste yaz.")
         else:
             url_match = re.search(r"(https?://\S+)", text)
             if url_match:
                 raw_url = url_match.group(1)
-                # Sadece linkten SONRA yazilan saf sayiyi hedef fiyat olarak al (urun adindaki model no karismasin)
                 after_url = text[url_match.end():].strip()
                 target = None
                 if after_url and re.fullmatch(r"[\d.,]+\s*(?:tl|₺)?", after_url, flags=re.IGNORECASE):
@@ -720,9 +908,10 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
         if not offers:
             p["fail_count"] = p.get("fail_count", 0) + 1
             if p.pop("just_added", False):
+                name_hint = p["search_query"] or "(kısa linkten ürün adı okunamadı)"
                 send_tg(
-                    f"Ürün #{p['id']} eklendi ancak '{p['search_query']}' için fiyat çekilemedi.\n"
-                    f"Model adını netleştirmek için şunu yaz: /sorgu {p['id']} Philips XC8156 10"
+                    f"Ürün #{p['id']} eklendi ancak '{name_hint}' için fiyat çekilemedi.\n"
+                    f"Model adını yazıp hemen taratmak için: /sorgu {p['id']} Marka Model Adı"
                 )
             elif p["fail_count"] == 5:
                 send_tg(f"UYARI: #{p['id']} ({p['search_query']}) 5 kez üst üste taranamadı.")
