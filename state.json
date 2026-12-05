@@ -1,27 +1,34 @@
 {
-  "last_update_id": 534829882,
-  "next_id": 5,
+  "last_update_id": 534829883,
+  "next_id": 3,
   "products": [
     {
       "id": 1,
       "original_url": "https://p8zh.adj.st/25l4ri4o_25q1bx32?adjust_t=25l4ri4o_25q1bx32&Page=Product&CampaignId=61&BoutiqueId=61&ContentId=852687560&MerchantId=1167879&PdpSource=seller_store&FilterOverPriceListings=false&utm_source=share&utm_medium=product_free&adjust_creative=all&adjust_adgroup=all&utm_term=35951118&utm_campaign=852687560&adjust_campaign=product_free_20261252129_TR&link_contentid=852687560&link_userID=35951118&timestamp=1796505363&adjust_deeplink=ty%3A%2F%2F%3FPage%3DProduct%26CampaignId%3D61%26BoutiqueId%3D61%26ContentId%3D852687560%26MerchantId%3D1167879%26PdpSource%3Dseller_store%26FilterOverPriceListings%3Dfalse%26adjust_t%3D25l4ri4o_25q1bx32%26adjust_tracker_limit%3D999999999%26adjust_adgroup%3Dall%26utm_term%3D35951118%26utm_campaign%3D852687560%26adjust_campaign%3Dproduct_free_20261252129_TR%26link_contentid%3D852687560%26link_userID%3D35951118%26timestamp%3D1796505363%26utm_source%3Dshare%26utm_medium%3Dproduct_free%26adjust_creative%3Dall&adjust_redirect=https%3A%2F%2Fwww.trendyol.com%2FTEFAL%2FIngenio-UnlimitedOne-6X-Buyuk-Tava-Tencere-Seti---12-Parca-p-852687560%3FboutiqueId%3D61%26merchantId%3D1167879%26adjust_t%3D25l4ri4o_25q1bx32%26adjust_tracker_limit%3D999999999%26adjust_campaign%3Dproduct_free_20261252129_TR%26link_contentid%3D852687560%26link_userID%3D35951118%26timestamp%3D1796505363%26utm_source%3Dshare%26utm_medium%3Dproduct_free%26adjust_creative%3Dall%26adjust_adgroup%3Dall%26utm_term%3D35951118%26utm_campaign%3D852687560&adj_og_title=Ingenio+UnlimitedOne+6X+B%C3%BCy%C3%BCk+Tava+Tencere+Seti+-+12+Par%C3%A7a&adj_og_description=Tencere+kategorisindeki+bu+%C3%BCr%C3%BCn%C3%BC+%C3%A7ok+seveceksin%21+Acele+et.%F0%9F%91%89&adj_og_image=https%3A%2F%2Fcdn.dsmcdn.com%2Fmrktng%2Fcrm%2FInapp%2Fautomationimages%2F86ca75u9g_tr_core_popup_11_17821935010.jpg",
       "search_query": "TEFAL Ingenio UnlimitedOne 6X 12 Parça",
-      "trendyol_id": null,
+      "trendyol_id": "852687560",
       "target_price": null,
       "reference_price": 16499.001,
       "lowest_price": 16499.001,
       "last_price": 16499.001,
       "last_store": "Akakçe",
       "last_url": "https://www.akakce.com/tencere/en-ucuz-tefal-titanyum-ingenio-unlimited-6x-12-parca-buyuk-tava-seti-fiyati,757591526.html",
-      "coupon_keywords": "tefal, ingenio, unlimitedone",
+      "coupon_keywords": "tefal, ingenio, unlimitedone, tava",
       "fail_count": 0,
-      "updated_at": "2026-12-05T22:44:57.645160+00:00",
+      "updated_at": "2026-12-05T22:55:16.933608+00:00",
       "uid": "61978a08bb1b",
-      "extra_urls": [],
-      "search_queries": [
-        "TEFAL Ingenio UnlimitedOne 6X 12 Parça"
+      "extra_urls": [
+        "https://www.trendyol.com/tefal/ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-p-852687560"
       ],
-      "queries_optimized": true
+      "search_queries": [
+        "TEFAL Ingenio UnlimitedOne 6X 12 Parça",
+        "TEFAL Ingenio UnlimitedOne 6X Büyük Tava",
+        "TEFAL Ingenio UnlimitedOne 6X",
+        "TEFAL Ingenio UnlimitedOne 12 Parça"
+      ],
+      "queries_optimized": true,
+      "trendyol_url": "https://www.trendyol.com/tefal/ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-p-852687560",
+      "canonical_name": "TEFAL Ingenio UnlimitedOne 6X Büyük Tava Tencere Seti 12 Parça"
     },
     {
       "id": 2,
@@ -36,13 +43,13 @@
       "ai_note": "",
       "trendyol_id": "1177879161",
       "target_price": null,
-      "reference_price": null,
-      "lowest_price": null,
-      "last_price": null,
-      "last_store": null,
-      "last_url": null,
+      "reference_price": 3600.002,
+      "lowest_price": 3600.002,
+      "last_price": 3600.002,
+      "last_store": "Akakçe",
+      "last_url": "https://www.akakce.com/supurge-yedek-parca/en-ucuz-philips-xc8156-dikey-supurge-2500-mah-25-2v-batarya-fiyati,1632802692.html",
       "coupon_keywords": "philips, xc8156, süpürge",
-      "fail_count": 4,
+      "fail_count": 0,
       "uid": "6f0abe5dc82d",
       "extra_urls": [],
       "search_queries": [
@@ -52,65 +59,8 @@
         "Philips 8156",
         "Philips XC8156 10"
       ],
-      "queries_optimized": true
-    },
-    {
-      "id": 3,
-      "original_url": "https://www.trendyol.com/philips/8000-serisi-aqua-kablosuz-dik-supurge-360-emis-led-baslik-80-dk-ya-kadar-kullanim-xc8156-10-p-1177879161",
-      "canonical_name": "Philips 8000 Serisi Aqua Kablosuz Dik Süpürge 360 Emiş LED Başlık 80 dk ya Kadar Kullanım XC8156/10",
-      "search_query": "Philips XC8156/10",
-      "must_have": [
-        "XC8156/10"
-      ],
-      "avoid": [],
-      "ai_confidence": "rule",
-      "ai_note": "",
-      "trendyol_id": "1177879161",
-      "target_price": null,
-      "reference_price": null,
-      "lowest_price": null,
-      "last_price": null,
-      "last_store": null,
-      "last_url": null,
-      "coupon_keywords": "philips, xc8156, süpürge",
-      "fail_count": 2,
-      "uid": "f95289ab4330",
-      "extra_urls": [],
-      "search_queries": [
-        "Philips XC8156/10",
-        "Philips XC8156",
-        "Philips 8156/10",
-        "Philips 8156",
-        "Philips XC8156 10"
-      ],
-      "queries_optimized": true
-    },
-    {
-      "id": 4,
-      "original_url": "https://www.trendyol.com/tefal/ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-p-852687560",
-      "canonical_name": "TEFAL Ingenio UnlimitedOne 6X Büyük Tava Tencere Seti 12 Parça",
-      "search_query": "TEFAL Ingenio UnlimitedOne 6X Büyük Tava",
-      "must_have": [],
-      "avoid": [],
-      "ai_confidence": "rule",
-      "ai_note": "",
-      "trendyol_id": "852687560",
-      "target_price": null,
-      "reference_price": 16499.001,
-      "lowest_price": 16499.001,
-      "last_price": 16499.001,
-      "last_store": "Akakçe",
-      "last_url": "https://www.akakce.com/tencere/en-ucuz-tefal-titanyum-ingenio-unlimited-6x-12-parca-buyuk-tava-seti-fiyati,757591526.html",
-      "coupon_keywords": "tefal, ingenio, unlimitedone, tava",
-      "fail_count": 0,
-      "updated_at": "2026-12-05T22:45:00.856779+00:00",
-      "uid": "ddfd37908359",
-      "extra_urls": [],
-      "search_queries": [
-        "TEFAL Ingenio UnlimitedOne 6X Büyük Tava",
-        "TEFAL Ingenio UnlimitedOne 6X"
-      ],
-      "queries_optimized": true
+      "queries_optimized": true,
+      "updated_at": "2026-12-05T22:55:18.997457+00:00"
     }
   ],
   "seen_coupons": [
