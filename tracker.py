@@ -22,14 +22,23 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL_OVERRIDE = os.getenv("GEMINI_MODEL", "").strip()
 MAX_COUPON_AGE_HOURS = float(os.getenv("MAX_COUPON_AGE_HOURS", "2"))
 MAX_COUPON_AGE_SECONDS = int(MAX_COUPON_AGE_HOURS * 3600)
-AI_CACHE_VERSION = "v4"
-PRICE_SCHEMA_VERSION = 2
+AI_CACHE_VERSION = "v5"
+PRICE_SCHEMA_VERSION = 3
 
-GEMINI_MODELS = [
-    m for m in [GEMINI_MODEL_OVERRIDE, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+FALLBACK_GEMINI_MODELS = [
+    m for m in [
+        GEMINI_MODEL_OVERRIDE,
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-flash-latest",
+        "gemini-3-flash-preview",
+        "gemini-2.0-flash",
+        "gemini-1.5-flash-latest",
+    ]
     if m
 ]
 
+DISCOVERED_GEMINI_ENDPOINTS: list[tuple[str, str]] | None = None
 LAST_AI_STATUS = "Henüz çağrılmadı"
 
 # Varsayilan aktif Turkiye firsat/kupon kaynaklari (ekstra ayar gerektirmez)
@@ -86,7 +95,6 @@ OUT_OF_STOCK_PHRASES = (
     "gelince haber ver",
 )
 
-# Kesin aksesuar / yedek parca ifadeleri (gercek urun ozelliklerini ASLA elemez)
 STRICT_ACCESSORY_PHRASES = (
     "uyumlu", "yedek parça", "yedek parca", "yedek filtre", "yedek bez",
     "yedek başlık", "yedek baslik", "yedek batarya", "yedek pil", "yedek fırça",
@@ -108,13 +116,11 @@ STRICT_ACCESSORY_PHRASES = (
     "süpürge bataryası", "supurge bataryasi", "süpürge pili", "supurge pili",
 )
 
-# Tek basina gectiginde (ek almamis: 'bataryali', 'pilli' HARIC) kesin yedek parca sayilan kelimeler
 ACCESSORY_STANDALONE_WORDS = (
     "adaptör", "adaptor", "kılıf", "kilif", "yedek",
     "batarya", "bataryası", "bataryasi", "pili", "akü", "aküsü", "akusu",
 )
 
-# Sadece baslikta asil urun turu (supurge, makinesi vb.) gecmiyorsa aksesuar sayilacak parcalar
 PART_ONLY_PHRASES = (
     "hepa filtre", "filtresi", "toz haznesi", "su haznesi", "su tankı", "su tanki",
 )
@@ -156,7 +162,7 @@ GENERIC_PRODUCT_WORDS = {
     "kahve", "blender", "mixer", "mikser", "ütü", "utu", "çamaşır", "camasir",
     "bulaşık", "bulasik", "buzdolabı", "buzdolabi", "fırın", "firin",
     "serisi", "seri", "yeni", "siyah", "beyaz", "gri", "mavi", "kırmızı",
-    "kirmizi", "inox", "çelik", "celik", "parça", "parca", "adet",
+    "kirmizi", "inox", "çelik", "celik", "parça", "parca", "adet", "titanyum",
 }
 
 COUPON_STOPWORDS = {
@@ -177,22 +183,15 @@ GENERAL_COUPON_TRIGGERS = (
     "mediamarkt", "teknosa", "evidea", "koçtaş", "küçük ev alet", "kucuk ev alet",
 )
 
-# Kart metninden taksit / indirim / puan / kargo tutarlarini ayiklamak icin kaliplar
 NON_PRICE_CLAUSE_PATTERNS = [
-    # "Peşin fiyatına 9 taksit 2.871,00 TL" veya "Peşin fiyatına 7 x 2.871,00 TL"
     r"(?:peşin\s+fiyatına|pesin\s+fiyatina)\s+\d+\s*(?:taksit|ay|[x×])\s*(?:[x×]\s*)?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?\s*(?:tl|₺)?",
-    # "Ayda 9.414,00 TL taksitle" (sonundaki 'taksitle' kelimesini de beraber siler)
     r"(?:aylık|aylik|ayda)\s*:?\s*\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?\s*(?:tl|₺)(?:\s*taksit(?:li|le|lerle)?)?",
-    # "7 x 2.871,00 TL" veya "2.871,00 TL x 7 ay"
     r"\d+\s*[x×]\s*\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?\s*(?:tl|₺)?",
     r"\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?\s*(?:tl|₺)\s*[x×]\s*\d+\s*(?:ay|taksit)?",
-    # "2.871,00 TL taksit", "250 TL Hepsipara", "500 TL indirim", "1.000 TL üzeri"
     r"\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?\s*(?:tl|₺)\s*(?:'?(?:den|dan|ye|ya))?\s*(?:başlayan|baslayan)?\s*(?:taksit(?:li|le|lerle)?|aylık|aylik|indirim|kupon|puan|hepsipara|bonus|kazan|kargo|alt\s*limit|üzeri|uzeri)",
-    # "Taksit: 2.871,00 TL", "Hepsipara 250 TL", "Kupon 500 TL"
     r"(?:taksit(?:li|le|lerle)?|hepsipara|puan|bonus|kupon|indirim|kazan|kargo|alt\s*limit)\s*:?\s*\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?\s*(?:tl|₺)",
 ]
 
-# ---------- 16 Ek Magaza / Pazaryeri / Zincir Yapilandirmasi ----------
 RETAIL_STORES = [
     {
         "key": "hepsiburada",
@@ -352,13 +351,14 @@ def load_state() -> dict:
         data.setdefault("next_id", 1)
         data.setdefault("products", [])
         data.setdefault("seen_coupons", [])
+        data.setdefault("seen_alt_deals", [])
         if data.get("ai_cache_version") != AI_CACHE_VERSION:
             data["ai_offer_cache"] = {}
             data["ai_cache_version"] = AI_CACHE_VERSION
         else:
             data.setdefault("ai_offer_cache", {})
 
-        # Eski hatali taksit/batarya fiyat gecmisini tek seferlik temizle
+        # Eski yanlis eslesen (orn. SimpleCook 1X 6.173 TL) fiyat gecmisini tek seferlik temizle
         if data.get("price_schema_version", 1) < PRICE_SCHEMA_VERSION:
             for p in data["products"]:
                 p["last_price"] = None
@@ -378,6 +378,7 @@ def load_state() -> dict:
         "next_id": 1,
         "products": [],
         "seen_coupons": [],
+        "seen_alt_deals": [],
         "ai_offer_cache": {},
         "ai_cache_version": AI_CACHE_VERSION,
         "price_schema_version": PRICE_SCHEMA_VERSION,
@@ -386,6 +387,7 @@ def load_state() -> dict:
 
 def save_state(state: dict) -> None:
     state["seen_coupons"] = state.get("seen_coupons", [])[-600:]
+    state["seen_alt_deals"] = state.get("seen_alt_deals", [])[-300:]
     cache = state.get("ai_offer_cache", {})
     if len(cache) > 500:
         keys_to_keep = list(cache.keys())[-500:]
@@ -459,7 +461,6 @@ def parse_turkish_price(price_text) -> float | None:
 
 
 def strip_non_price_clauses(text: str) -> str:
-    """Kart metnindeki taksit (9 x 2.871 TL), puan, hepsipara ve indirim tutarlarini temizler."""
     s = re.sub(r"\s*([,.])\s*", r"\1", text or "")
     for pat in NON_PRICE_CLAUSE_PATTERNS:
         s = re.sub(pat, " ", s, flags=re.IGNORECASE)
@@ -467,14 +468,11 @@ def strip_non_price_clauses(text: str) -> str:
 
 
 def extract_cash_price_from_text(text: str) -> float | None:
-    """Taksit/puan/indirim tutarlarini temizledikten sonra kalan pesin TL fiyatini okur."""
     cleaned = strip_non_price_clauses(text)
     matches = re.findall(r"(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d{3,6}(?:,\d{1,2})?)\s*(?:TL|₺)", cleaned, flags=re.IGNORECASE)
     prices = [p for m in matches if (p := parse_turkish_price(m)) and p >= 50]
     if not prices:
         return None
-    # Eski ustu cizili fiyat + yeni pesin fiyat birlikte kaldiysa ikisi arasindan gercekci olani sec:
-    # Ayni urunun eski/yeni fiyati birbirinin %45'inden daha uzak olmaz; %45'ten kucuk biri varsa o hala indirim/taksit artigidir!
     max_p = max(prices)
     plausible = [p for p in prices if p >= max_p * 0.45]
     return min(plausible) if plausible else max_p
@@ -486,11 +484,6 @@ def is_out_of_stock_text(text: str) -> bool:
 
 
 def is_accessory(title: str, query: str) -> bool:
-    """
-    Gercek aksesuar, yedek parca ve batarya ilanlarini kesin olarak eler.
-    Orn: 'Philips Xc8156 Dikey Süpürge 2500 Mah 25.2V Batarya' -> True (elenir!)
-    Orn: 'Philips Aqua 8000 Serisi XC8156/10 Islak Kuru Şarjlı Dikey Süpürge' -> False (kalir!)
-    """
     t_low, q_low = title.lower(), query.lower()
 
     for phrase in STRICT_ACCESSORY_PHRASES:
@@ -501,12 +494,10 @@ def is_accessory(title: str, query: str) -> bool:
         if word not in q_low and re.search(rf"(?<![a-zğüşöçı]){re.escape(word)}(?![a-zğüşöçı])", t_low):
             return True
 
-    # Supurge ilaninda '2500 mah 25.2v' / '3000 mah' gibi pil paketi tanimi varsa kesin yedek bataryadir
     if any(w in t_low for w in ("süpürge", "supurge")) and "mah" not in q_low:
         if re.search(r"\b\d{3,5}\s*mah\b", t_low):
             return True
 
-    # Sadece 'pil' kelimesi (pilli / pil ömrü HARIC)
     if "pil" not in q_low and re.search(r"(?<![a-zğüşöçı])pil(?![a-zğüşöçı])", t_low):
         if not re.search(r"\bpil\s*(?:ömrü|omru|süresi|suresi|kapasitesi|göstergesi)\b", t_low):
             return True
@@ -579,7 +570,10 @@ def extract_core_series_tokens(text: str) -> set[str]:
         return set()
     cleaned = strip_marketing_fluff(text).lower()
     raw_tokens = re.findall(r"[a-z0-9ğüşöçı]+", cleaned)
-    return {t for t in raw_tokens if len(t) >= 2 and t not in GENERIC_PRODUCT_WORDS and not t.isdigit()}
+    return {
+        t for t in raw_tokens
+        if len(t) >= 2 and t not in GENERIC_PRODUCT_WORDS and not t.isdigit() and not re.fullmatch(r"\d+x", t)
+    }
 
 
 def _canonical_model_signature(code: str) -> tuple[str, str]:
@@ -606,23 +600,37 @@ def matches_brand(title: str, query: str) -> bool:
     return brand in title.lower()
 
 
+def _series_token_in_title(tok: str, title_compact: str) -> bool:
+    """'unlimitedone' gibi birlesik seri adini 'unlimited' veya 'unlimited one' ile eslestirir."""
+    if tok in title_compact:
+        return True
+    if len(tok) >= 7 and tok[:7] in title_compact:
+        return True
+    return False
+
+
 def matches_model_tokens(title: str, query: str) -> bool:
+    """
+    Birebir urun eslesmesi:
+    - Marka tutmali
+    - Parca/kapasite ve kaplama seviyesi (12 parca vs 6 parca, 6X vs 1X/2X/3X/5X) catismamali
+    - Model kodu varsa (XC8156/10) model kodu tutmali
+    - Model kodu yoksa (Tefal Ingenio UnlimitedOne 6X 12 Parca) ayirt edici seri kelimeleri ('ingenio', 'unlimited...') tutmali!
+    """
     title_low = title.lower()
-    compact = re.sub(r"[^a-z0-9]", "", title_low)
+    compact = re.sub(r"[^a-z0-9ğüşöçı]", "", title_low)
 
     if not matches_brand(title, query):
         return False
 
-    # Set / parca / kapasite uyumu (orn: 12 Parca ararken 6 Parca veya 3 Parca ilani kesin elenir!)
     q_specs = extract_spec_tags(query)
     t_specs = extract_spec_tags(title)
-    for unit in ("parca", "gb", "tb", "kg"):
+    for unit in ("parca", "gb", "tb", "kg", "x"):
         qs = {s for s in q_specs if s.endswith(unit)}
         ts = {s for s in t_specs if s.endswith(unit)}
         if qs and ts and qs != ts:
             return False
         if qs and unit == "parca" and not ts:
-            # 12 Parca set ararken hic parca sayisi yazmayan tekli tava/kapak ilanini ele
             return False
 
     model_codes = extract_model_codes(query)
@@ -651,6 +659,16 @@ def matches_model_tokens(title: str, query: str) -> bool:
                     if m_var and m_var.group(1) != suffix:
                         return False
         return True
+
+    # Model kodu olmayan urunlerde ayirt edici seri kelimelerini zorunlu tut (SimpleCook / Exception / Ultimate elenir!)
+    brand = extract_brand_word(query)
+    series_tokens = [
+        t for t in extract_core_series_tokens(query)
+        if t != brand and len(t) >= 3 and not re.fullmatch(r"\d+(?:parca|gb|tb|kg|lt|cm|w|x)", t)
+    ]
+    if series_tokens:
+        if not all(_series_token_in_title(tok, compact) for tok in series_tokens):
+            return False
 
     num_tokens = [t.lower() for t in re.findall(r"[a-zA-Z]*\d{3,}[a-zA-Z]*", query)]
     if num_tokens and not all(tok in compact for tok in num_tokens):
@@ -901,7 +919,100 @@ def is_fresh_coupon(published_utc: datetime | None, now_utc: datetime | None = N
     return True, (f"{hours} sa {rem} dk önce" if rem else f"{hours} sa önce")
 
 
-# ---------- Yapay Zeka Katmani (Google Gemini Ucretsiz API) ----------
+# ---------- Yapay Zeka Katmani (Otomatik Model Kesfi — 404 Korumali) ----------
+
+EXCLUDED_MODEL_SUBSTRINGS = (
+    "embedding", "imagen", "veo", "aqa", "tts", "audio", "live",
+    "robotics", "computer-use", "deep-research", "vision", "image",
+    "gemma", "learnlm", "bison", "gecko",
+)
+
+
+def _rank_gemini_model(model_id: str) -> tuple:
+    low = model_id.lower()
+    is_flash = 1 if "flash" in low else 0
+    not_lite = 1 if "lite" not in low else 0
+    is_stable = 1 if not any(tag in low for tag in ("exp", "preview")) else 0
+    m_ver = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+    ver = (int(m_ver.group(1)), int(m_ver.group(2) or 0)) if m_ver else (0, 0)
+    is_latest_alias = 1 if "latest" in low else 0
+    return (is_flash, ver, is_stable, not_lite, is_latest_alias)
+
+
+def discover_gemini_endpoints() -> list[tuple[str, str]]:
+    """
+    Google Gemini API'ye 'su an bu anahtarla hangi modeller aktif?' diye sorar.
+    Boylece model isimleri degisse veya eski surum kaldirilsa bile HTTP 404 hatasi vermez!
+    Donus: [(api_version, model_id), ...]
+    """
+    global DISCOVERED_GEMINI_ENDPOINTS, LAST_AI_STATUS
+    if DISCOVERED_GEMINI_ENDPOINTS is not None:
+        return DISCOVERED_GEMINI_ENDPOINTS
+
+    if not GEMINI_API_KEY:
+        DISCOVERED_GEMINI_ENDPOINTS = []
+        return []
+
+    found: list[tuple[str, str]] = []
+    seen = set()
+
+    if GEMINI_MODEL_OVERRIDE:
+        found.append(("v1beta", GEMINI_MODEL_OVERRIDE))
+        seen.add(GEMINI_MODEL_OVERRIDE)
+
+    list_errors = []
+    for api_ver in ("v1beta", "v1"):
+        url = f"https://generativelanguage.googleapis.com/{api_ver}/models?key={GEMINI_API_KEY}&pageSize=100"
+        try:
+            resp = cffi_requests.get(url, timeout=15)
+            if resp.status_code != 200:
+                err_msg = ""
+                try:
+                    err_msg = (resp.json().get("error") or {}).get("message", "")[:70]
+                except Exception:
+                    pass
+                list_errors.append(f"{api_ver}:HTTP{resp.status_code} {err_msg}".strip())
+                continue
+
+            models = resp.json().get("models") or []
+            usable = []
+            for m in models:
+                methods = m.get("supportedGenerationMethods") or []
+                if "generateContent" not in methods:
+                    continue
+                name = str(m.get("name", ""))
+                mid = name.split("/")[-1]
+                low = mid.lower()
+                if not low.startswith("gemini-"):
+                    continue
+                if any(bad in low for bad in EXCLUDED_MODEL_SUBSTRINGS):
+                    continue
+                usable.append(mid)
+
+            usable.sort(key=_rank_gemini_model, reverse=True)
+            for mid in usable[:6]:
+                if mid not in seen:
+                    seen.add(mid)
+                    found.append((api_ver, mid))
+            if found:
+                break
+        except Exception as e:
+            list_errors.append(f"{api_ver}:{type(e).__name__}")
+            continue
+
+    # Kesif basarisiz olduysa yedek liste ekle
+    if not found:
+        if list_errors:
+            LAST_AI_STATUS = f"KEŞİF HATASI ({list_errors[0]})"
+        for mid in FALLBACK_GEMINI_MODELS:
+            if mid not in seen:
+                seen.add(mid)
+                found.append(("v1beta", mid))
+                found.append(("v1", mid))
+
+    DISCOVERED_GEMINI_ENDPOINTS = found
+    return found
+
 
 def _extract_json_object(raw_text: str) -> dict | None:
     if not raw_text:
@@ -929,41 +1040,55 @@ def call_gemini_json(prompt: str, temperature: float = 0.1) -> dict | None:
         LAST_AI_STATUS = "KAPALI (GEMINI_API_KEY yok)"
         return None
 
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": temperature,
-            "responseMimeType": "application/json",
-        },
-    }
+    endpoints = discover_gemini_endpoints()
+    if not endpoints:
+        return None
 
     errors = []
-    for model in GEMINI_MODELS:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-        try:
-            resp = cffi_requests.post(url, json=payload, timeout=25)
-            if resp.status_code != 200:
-                errors.append(f"{model}:HTTP{resp.status_code}")
-                continue
-            data = resp.json()
-            candidates = data.get("candidates") or []
-            if not candidates:
-                errors.append(f"{model}:empty")
-                continue
-            parts = (candidates[0].get("content") or {}).get("parts") or []
-            # Gemini 2.5 thinking bloklarini atla, sadece asil JSON cevabini al!
-            non_thought = [p.get("text", "") for p in parts if not p.get("thought")]
-            text = "".join(non_thought) if non_thought else "".join(p.get("text", "") for p in parts)
-            parsed = _extract_json_object(text)
-            if parsed is not None:
-                LAST_AI_STATUS = f"AKTİF ({model})"
-                return parsed
-            errors.append(f"{model}:json_parse")
-        except Exception as e:
-            errors.append(f"{model}:{type(e).__name__}")
-            continue
+    for api_ver, model in endpoints[:5]:
+        url = f"https://generativelanguage.googleapis.com/{api_ver}/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        for use_json_mime in (True, False):
+            gen_cfg = {"temperature": temperature}
+            if use_json_mime and api_ver == "v1beta":
+                gen_cfg["responseMimeType"] = "application/json"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": gen_cfg,
+            }
+            try:
+                resp = cffi_requests.post(url, json=payload, timeout=25)
+                if resp.status_code != 200:
+                    err_detail = ""
+                    try:
+                        err_detail = (resp.json().get("error") or {}).get("message", "")[:65]
+                    except Exception:
+                        pass
+                    # 400 hatasi sadece responseMimeType'tan kaynaklaniyorsa duz metinle 1 kez daha dene
+                    if resp.status_code == 400 and use_json_mime and "responseMimeType" in err_detail:
+                        continue
+                    errors.append(f"{model}:HTTP{resp.status_code} {err_detail}".strip())
+                    break
 
-    LAST_AI_STATUS = f"HATA ({', '.join(errors[:2])})"
+                data = resp.json()
+                candidates = data.get("candidates") or []
+                if not candidates:
+                    errors.append(f"{model}:empty")
+                    break
+                parts = (candidates[0].get("content") or {}).get("parts") or []
+                non_thought = [p.get("text", "") for p in parts if not p.get("thought")]
+                text = "".join(non_thought) if non_thought else "".join(p.get("text", "") for p in parts)
+                parsed = _extract_json_object(text)
+                if parsed is not None:
+                    LAST_AI_STATUS = f"AKTİF ({model})"
+                    return parsed
+                errors.append(f"{model}:json_parse")
+                break
+            except Exception as e:
+                errors.append(f"{model}:{type(e).__name__}")
+                break
+
+    if errors:
+        LAST_AI_STATUS = f"HATA ({errors[0]})"
     return None
 
 
@@ -988,8 +1113,8 @@ def ai_parse_product(title: str, description: str, url: str, user_text: str) -> 
         "2. search_queries: Akakçe, Cimri, Vatan, MediaMarkt, Teknosa, Evidea, Koçtaş, Hepsiburada ve Trendyol'da "
         "farklı satıcıların yazdığı kısaltmaları yakalamak için 3-4 adet KISA arama sorgusu listesi üret.\n"
         "3. canonical_name: Kullanıcının Telegram'da göreceği temiz, kısa ama net ürün adı (en fazla 8 kelime).\n"
-        "4. must_have: Eşleşen ilanda mutlaka bulunması gereken 1-3 kritik belirteç (örn. ['Philips', 'XC8156/10']). Pazarlama kelimesi KOYMA!\n"
-        "5. avoid: Karışabilecek yanlış modeller, farklı parça sayıları, batarya/filtre/yedek parçalar (maks 4 öğe).\n"
+        "4. must_have: Eşleşen ilanda mutlaka bulunması gereken 1-3 kritik belirteç (örn. ['Philips', 'XC8156/10'] veya ['Tefal', 'Unlimited', '6X', '12 Parça']).\n"
+        "5. avoid: Karışabilecek yanlış modeller, alt/üst seriler, batarya/filtre/yedek parçalar (maks 4 öğe).\n"
         "6. coupon_keywords: Kupon taraması için 4-6 adet küçük harfli Türkçe kelime (marka, model kodu, sayısal kod, kategori; virgülle ayrılmış).\n"
         "7. confidence: 'high', 'medium' veya 'low'.\n"
         "8. note: 1 kısa Türkçe doğrulama cümlesi.\n\n"
@@ -1111,7 +1236,7 @@ def products_match_by_rules(info_a: dict, prod_b: dict) -> bool:
 
     specs_a = extract_spec_tags(full_a)
     specs_b = extract_spec_tags(full_b)
-    for unit in ("parca", "gb", "tb", "kg", "lt", "cm"):
+    for unit in ("parca", "gb", "tb", "kg", "lt", "cm", "x"):
         ua = {s for s in specs_a if s.endswith(unit)}
         ub = {s for s in specs_b if s.endswith(unit)}
         if ua and ub and ua != ub:
@@ -1291,7 +1416,7 @@ def deduplicate_existing_products(state: dict) -> list[str]:
     return merge_reports
 
 
-# ---------- AI Ilan Dogrulama ----------
+# ---------- AI Ilan Dogrulama & Mantikli Alt/Ust Model Oneri Motoru ----------
 
 def _offer_cache_key(prod: dict, offer: dict) -> str:
     sig = f"{AI_CACHE_VERSION}|{prod.get('search_query')}|{offer['store']}|{offer['title']}"
@@ -1326,8 +1451,19 @@ def _select_ai_candidate_pool(prod: dict, candidates: list[dict], primary_q: str
         else:
             overflow_strong.append(o)
 
-    selected = (diverse_strong + overflow_strong)[:16]
-    return selected + other[:4]
+    # Yakın alt/ust modelleri de yakalamak icin other havuzundan (en fazla 6 farkli baslik) al
+    diverse_other = []
+    seen_t = set()
+    for o in other:
+        t_sig = re.sub(r"[^a-z0-9]", "", o["title"].lower())[:28]
+        if t_sig not in seen_t:
+            seen_t.add(t_sig)
+            diverse_other.append(o)
+        if len(diverse_other) >= 6:
+            break
+
+    selected = (diverse_strong + overflow_strong)[:14]
+    return selected + diverse_other
 
 
 def ai_verify_offers(prod: dict, candidates: list[dict], state: dict, primary_q: str) -> tuple[list[dict], list[dict], list[dict]]:
@@ -1363,29 +1499,34 @@ def ai_verify_offers(prod: dict, candidates: list[dict], state: dict, primary_q:
         ref_price = prod.get("reference_price")
 
         prompt = (
-            "Sen bir ürün eşleştirme ve fiyat doğrulama denetçisisin.\n"
+            "Sen bir Türkiye e-ticaret ürün eşleştirme ve fiyat-performans denetçisisin.\n"
             f"HEDEF ÜRÜN: {target_desc}\n"
             f"ANA MODEL / SORGU: {prod.get('search_query')}\n"
-            f"KISA SORGULAR: {json.dumps(prod.get('search_queries') or [prod.get('search_query')], ensure_ascii=False)}\n"
             f"KRİTİK BELİRTEÇLER: {json.dumps(must_have, ensure_ascii=False)}\n"
-            f"ELENMESİ GEREKENLER: {json.dumps(avoid, ensure_ascii=False)}\n"
             f"REFERANS FİYAT: {fmt_tl(ref_price)}\n\n"
             f"ADAY İLANLAR:\n{json.dumps(items_payload, ensure_ascii=False)}\n\n"
-            "Her aday ilan için karar ver:\n"
-            "- 'exact': Marka + model kodu (veya set/parça sayısı) BİREBİR AYNI olan sıfır asıl ürün. "
-            "Farklı mağazalar başlıkta pazarlama ifadelerini farklı yazabilir; marka + model kodu/parça sayısı tutuyorsa 'exact' ver.\n"
-            "- 'alternative': Yakın alt/üst model, farklı renk/set veya başlığı belirsiz ama değerlendirilebilecek ihtimal.\n"
-            "- 'reject': Batarya/pil (örn. '2500 Mah 25.2V Batarya'), filtre/başlık/hortum/yedek parça, farklı model kodu, farklı parça sayısı, teşhir/ikinci el veya tamamen başka ürün.\n\n"
+            "Her aday ilan için şu 5 kategoriden birini seç:\n"
+            "- 'exact': Hedef ürünle BİREBİR AYNI model kodu, aynı seri/kaplama seviyesi ve aynı parça/kapasite olan sıfır asıl ürün. "
+            "(Örn. Tefal UnlimitedOne 6X 12 Parça için 'Tefal Titanyum Ingenio Unlimited 6X 12 Parça' -> exact; Philips XC8156/10 için 'Philips 8156/10' -> exact).\n"
+            "- 'tier_lower': Aynı marka ve aynı parça sayısı/kategoride, hedefin TAM 1 ALT segmenti / en yakın alt modeli "
+            "(örn. UnlimitedOne 6X 12 Parça için Exception 6X veya Expertise 5X 12 Parça; Philips XC8156/10 için XC8057/01 veya XC7057/01). "
+            "DİKKAT: Çok düşük giriş seviyesi serileri (örn. 6X ararken SimpleCook 1X veya 2X) kesinlikle 'tier_lower' DEĞİL 'reject' yap!\n"
+            "- 'tier_higher': Aynı marka ve aynı parça sayısı/kategoride, hedefin TAM 1 ÜST segmenti / yeni nesil üst modeli.\n"
+            "- 'tier_same': Aynı kalite/model seviyesi ama farklı renk veya küçük aksesuar farkı.\n"
+            "- 'reject': Batarya/pil, filtre/başlık/aksesuar, farklı parça sayısı (6 parça vs 12 parça), çok düşük giriş seviyesi seri, teşhir/ikinci el veya başka ürün.\n\n"
             "Sadece şu JSON şemasını döndür:\n"
-            '{"decisions": [{"id": 0, "status": "exact|alternative|reject", "reason": "maks 10 kelime Türkçe gerekçe"}]}'
+            '{"decisions": [{"id": 0, "status": "exact|tier_lower|tier_higher|tier_same|reject", "reason": "maks 10 kelime Türkçe gerekçe"}]}'
         )
         ai_res = call_gemini_json(prompt, temperature=0.0)
         if ai_res and isinstance(ai_res.get("decisions"), list):
+            valid_statuses = ("exact", "tier_lower", "tier_higher", "tier_same", "reject")
             dec_map = {}
             for d in ai_res["decisions"]:
                 if isinstance(d, dict) and isinstance(d.get("id"), int):
                     status = str(d.get("status", "reject")).lower()
-                    if status not in ("exact", "alternative", "reject"):
+                    if status == "alternative":
+                        status = "tier_lower"
+                    if status not in valid_statuses:
                         status = "reject"
                     dec_map[d["id"]] = {
                         "status": status,
@@ -1410,7 +1551,7 @@ def ai_verify_offers(prod: dict, candidates: list[dict], state: dict, primary_q:
         enriched["ai_reason"] = verdict["reason"]
         if verdict["status"] == "exact":
             exact.append(enriched)
-        elif verdict["status"] == "alternative":
+        elif verdict["status"] in ("tier_lower", "tier_higher", "tier_same"):
             alternatives.append(enriched)
         else:
             rejected.append(enriched)
@@ -1420,22 +1561,123 @@ def ai_verify_offers(prod: dict, candidates: list[dict], state: dict, primary_q:
     return exact, alternatives, rejected
 
 
+def filter_smart_alternatives(exact: list[dict], raw_alternatives: list[dict], prod: dict) -> list[dict]:
+    """
+    Sadece fiyati hedef urune gore MANTIKLI kalan 1 alt / 1 ust / benzer varyant modellerini secer:
+    - 1 Alt Model (tier_lower): Birebir fiyattan en az %8 ucuz (ve sahte/giris seviyesi olmamasi icin >= %50) olmali.
+    - 1 Ust Model (tier_higher): Birebir fiyattan ucuzsa veya en fazla %12 pahaliysa mantiklidir!
+    - Benzer Varyant (tier_same): Birebir fiyattan en az %3 ucuzsa mantiklidir.
+    """
+    if not raw_alternatives:
+        return []
+
+    ref_price = exact[0]["price"] if exact else prod.get("last_price") or prod.get("reference_price")
+    smart = []
+
+    for a in raw_alternatives:
+        status = a.get("ai_status", "tier_lower")
+        price = a["price"]
+        item = dict(a)
+
+        if not ref_price:
+            tag_map = {"tier_lower": "1 Alt Model", "tier_higher": "1 Üst Model", "tier_same": "Benzer Varyant"}
+            item["alt_badge"] = tag_map.get(status, "Yakın Model")
+            item["is_hot_alt"] = False
+            smart.append(item)
+            continue
+
+        diff_tl = price - ref_price
+        diff_pct = (diff_tl / ref_price) * 100.0
+
+        if status == "tier_lower":
+            # En az %8 daha ucuz ve en az piyasanin %50'si seviyesinde olmali
+            if (ref_price * 0.50) <= price <= (ref_price * 0.92):
+                item["alt_badge"] = f"1 Alt Model (%{abs(diff_pct):.1f} / {fmt_tl(abs(diff_tl))} ucuz)"
+                # %15+ ucuzsa proaktif bildirim degerinde firsat!
+                item["is_hot_alt"] = price <= (ref_price * 0.85)
+                smart.append(item)
+        elif status == "tier_higher":
+            # Birebir fiyattan ucuzsa veya en fazla %12 farkla ust modele cikilabiliyorsa mantikli!
+            if (ref_price * 0.65) <= price <= (ref_price * 1.12):
+                if diff_tl <= 0:
+                    item["alt_badge"] = f"1 Üst Model (DAHA UCUZ! %{abs(diff_pct):.1f})"
+                    item["is_hot_alt"] = True
+                else:
+                    item["alt_badge"] = f"1 Üst Model (+%{diff_pct:.1f} / +{fmt_tl(diff_tl)} farkla)"
+                    # +%7 veya daha az farkla ust model proaktif bildirime deger!
+                    item["is_hot_alt"] = price <= (ref_price * 1.07)
+                smart.append(item)
+        elif status == "tier_same":
+            if (ref_price * 0.65) <= price <= (ref_price * 0.97):
+                item["alt_badge"] = f"Benzer Varyant (%{abs(diff_pct):.1f} ucuz)"
+                item["is_hot_alt"] = price <= (ref_price * 0.90)
+                smart.append(item)
+
+    # Ust model firsatlarini ve en avantajli alt modelleri one cikar, tekrarli basliklari azalt
+    smart.sort(key=lambda x: (0 if x.get("ai_status") == "tier_higher" else 1, x["price"]))
+    deduped = []
+    seen_titles = set()
+    for s in smart:
+        tsig = re.sub(r"[^a-z0-9]", "", s["title"].lower())[:32]
+        if tsig not in seen_titles:
+            seen_titles.add(tsig)
+            deduped.append(s)
+    return deduped[:4]
+
+
+def _rule_based_close_alternatives(unique: list[dict], exact: list[dict], prod: dict, primary_q: str) -> list[dict]:
+    """AI gecici olarak ulasilamazsa, ayni marka + ayni parca sayisindaki 1 adim yakin X serilerini (orn. 5X/6X) alternatif olarak sunar."""
+    if not exact:
+        return []
+    exact_links = {o["link"] for o in exact}
+    q_specs = extract_spec_tags(primary_q)
+    q_x = next((int(s[:-1]) for s in q_specs if s.endswith("x") and s[:-1].isdigit()), None)
+    q_parca = {s for s in q_specs if s.endswith("parca")}
+
+    alts = []
+    for o in unique:
+        if o["link"] in exact_links or is_accessory(o["title"], primary_q):
+            continue
+        if not matches_brand(o["title"], primary_q):
+            continue
+        t_specs = extract_spec_tags(o["title"])
+        t_parca = {s for s in t_specs if s.endswith("parca")}
+        if q_parca and t_parca != q_parca:
+            continue
+        if q_x is not None:
+            t_x = next((int(s[:-1]) for s in t_specs if s.endswith("x") and s[:-1].isdigit()), None)
+            if t_x is None or abs(t_x - q_x) > 1:
+                continue
+            item = dict(o)
+            if t_x < q_x:
+                item["ai_status"] = "tier_lower"
+                item["ai_reason"] = f"{t_x}X serisi (1 alt kaplama seviyesi)"
+            elif t_x > q_x:
+                item["ai_status"] = "tier_higher"
+                item["ai_reason"] = f"{t_x}X serisi (1 üst kaplama seviyesi)"
+            else:
+                item["ai_status"] = "tier_lower"
+                item["ai_reason"] = f"Aynı {t_x}X seviyesinde farklı seri"
+            alts.append(item)
+    return alts
+
+
 def ai_evaluate_deal(prod: dict, best: dict, reasons: list[str], alternatives: list[dict]) -> str:
     if not GEMINI_API_KEY:
         return ""
 
     alt_summary = [
-        {"store": a["store"], "price": a["price"], "title": a["title"][:60], "reason": a.get("ai_reason", "")}
+        {"store": a["store"], "price": a["price"], "title": a["title"][:60], "badge": a.get("alt_badge", ""), "reason": a.get("ai_reason", "")}
         for a in alternatives[:2]
     ]
     prompt = (
         "Sen bir akıllı alışveriş danışmanısın. Aşağıdaki fiyat/alarm verisini kullanıcı için "
-        "en fazla 2 kısa, somut Türkçe cümleyle değerlendir (abartı yok, net ol; olası riskleri veya avantajı belirt).\n\n"
+        "en fazla 2 kısa, somut Türkçe cümleyle değerlendir (abartı yok, net ol; mantıklı alt/üst model varsa kıyasla).\n\n"
         f"Takip edilen ürün: {prod.get('canonical_name') or prod.get('search_query')}\n"
         f"Alarm sebepleri: {', '.join(reasons) if reasons else 'İlk tarama / analiz'}\n"
-        f"Bulunan en ucuz ilan: {best['title']} — {fmt_tl(best['price'])} ({best['store']})\n"
+        f"Bulunan en ucuz birebir ilan: {best['title']} — {fmt_tl(best['price'])} ({best['store']})\n"
         f"Önceki fiyat: {fmt_tl(prod.get('last_price'))} | En düşük: {fmt_tl(prod.get('lowest_price'))} | Hedef: {fmt_tl(prod.get('target_price'))}\n"
-        f"Yakın alternatif ihtimaller: {json.dumps(alt_summary, ensure_ascii=False)}\n\n"
+        f"Mantıklı alt/üst model önerileri: {json.dumps(alt_summary, ensure_ascii=False)}\n\n"
         'Sadece şu JSON formatında döndür: {"comment": "..."}'
     )
     res = call_gemini_json(prompt, temperature=0.2)
@@ -1713,7 +1955,7 @@ def extract_product_info(session: cffi_requests.Session, raw_url: str, fallback_
     }
 
 
-# ---------- HTML / JSON Fiyat Ayristiricilar (Taksit & Anomali Korumali) ----------
+# ---------- HTML / JSON Fiyat Ayristiricilar ----------
 
 def _extract_prices_from_jsonld(obj) -> list[float]:
     prices = []
@@ -1783,7 +2025,6 @@ def _walk_embedded_product_json(obj, base_url: str, out: list[dict], depth: int 
     elif isinstance(obj, dict):
         if obj.get("inStock") is False or obj.get("isOutOfStock") is True or obj.get("stockStatus") == "OUT_OF_STOCK":
             return
-        # Taksit / odeme secenegi nesnelerini asla urun sanma!
         if any(k in obj for k in ("installmentCount", "monthlyPayment", "installmentAmount")):
             return
         title = obj.get("title") or obj.get("name") or obj.get("productName") or obj.get("displayName")
@@ -1879,13 +2120,11 @@ def _parse_retail_store_html(html: str, store_cfg: dict, query: str, ref_price: 
             p_el = card.select_one(store_cfg["price_sel"])
             if p_el:
                 raw_p = p_el.get("content") or p_el.get("value") or p_el.get_text(" ", strip=True)
-                # Eger secilen eleman taksit metni iceriyorsa guvenme
                 if not re.search(r"\b(?:taksit|ayda|aylık|aylik)\b|\d+\s*[x×]", raw_p, flags=re.IGNORECASE):
                     price = parse_turkish_price(raw_p)
                     is_explicit_price = bool(price)
 
         if not price:
-            # Taksit / puan / indirim cumlelerini temizleyerek pesin fiyati cek
             price = extract_cash_price_from_text(card_text)
 
         link = data_url or ""
@@ -2023,8 +2262,6 @@ def _parse_cimri_html(html: str, query: str, ref_price: float | None, strict_fil
 
 def _parse_direct_page_html(html: str, url: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
-    # Sayfa stok tukendi diyorsa reddet
-    body_text_sample = soup.get_text(" ", strip=True)[:3000]
     found_prices = []
 
     for script in soup.find_all("script", type="application/ld+json"):
@@ -2067,14 +2304,10 @@ def _parse_direct_page_html(html: str, url: str) -> list[dict]:
     if not found_prices:
         return []
 
-    # Coklu fiyat donduyse (orn. taksit + pesin) en yuksek fiyatin %45'inden kucuk olanlari ele
     max_p = max(found_prices)
     plausible = [p for p in found_prices if p >= max_p * 0.45]
     best_p = min(plausible) if plausible else max_p
-
     if best_p < 50:
-        return []
-    if is_out_of_stock_text(body_text_sample) and not found_prices:
         return []
 
     host = urlparse(url).netloc.replace("www.", "")
@@ -2251,7 +2484,7 @@ def scan_direct_fast(url: str) -> list[dict]:
     return []
 
 
-# ---------- 2. Katman: Playwright & Anomali / Sayfa Fiyat Dogrulama ----------
+# ---------- 2. Katman: Playwright & Canli Fiyat Dogrulama ----------
 
 PLAYWRIGHT_FALLBACK_KEYS = ("vatan", "teknosa", "mediamarkt", "hepsiburada", "evidea", "koctas", "n11")
 
@@ -2342,14 +2575,9 @@ def scan_with_playwright(prod: dict, queries: list[str], strict_filter: bool = T
 
 
 def verify_single_offer_live(url: str) -> tuple[float | None, bool]:
-    """
-    Supheli derecede ucuz gorunen bir arama karti ilaninin gercek urun sayfasini acip pesin fiyatini dogrular.
-    Donus: (dogrulanan_gercek_fiyat, stok_tukendi_mi)
-    """
     if not is_product_page_url(url):
         return None, False
 
-    # 1) Hizli HTTP kontrolu
     try:
         resp = _http_get(url, timeout=12, use_tr_cookies=True)
         if resp.status_code == 200 and not _is_country_redirect(str(resp.url)):
@@ -2359,7 +2587,6 @@ def verify_single_offer_live(url: str) -> tuple[float | None, bool]:
     except Exception:
         pass
 
-    # 2) Playwright gercek tarayici dogrulamasi (Hepsiburada/n11 WAF icin)
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
@@ -2390,21 +2617,12 @@ def verify_single_offer_live(url: str) -> tuple[float | None, bool]:
 
 
 def sanitize_and_verify_offers(offers: list[dict], prod: dict) -> tuple[list[dict], list[dict]]:
-    """
-    Taksit / hatali parse / asiri ucuz anomali korumasi:
-    1) Ayni urun icin birden fazla ilan varsa ust piyasa referansini (medyan / yuksek kume) hesaplar.
-    2) Arama kartindan gelmis bir ilan diger ilanlarin %65'inden (veya referans fiyatin %65'inden) dusukse:
-       - Once gercek urun sayfasini acip asil pesin fiyati dogrular (varsa duzeltir).
-       - Sayfa dogrulanamazsa ve hala bariz taksit/anomali gibi (< %65) duruyorsa reddeder.
-    Donus: (temiz_onayli_ilanlar, anomali_olarak_elenenler)
-    """
     if not offers:
         return [], []
 
     sorted_offers = sorted(offers, key=lambda x: x["price"])
     prices = [o["price"] for o in sorted_offers]
 
-    # Piyasa referans tahmini: en az 2 ilan varsa ust yarinin medyani (tek bir hatali ucuz kart medyani bozmasin)
     market_anchor = prod.get("reference_price")
     if len(prices) >= 2:
         upper_half = prices[len(prices) // 2:]
@@ -2437,13 +2655,11 @@ def sanitize_and_verify_offers(offers: list[dict], prod: dict) -> tuple[list[dic
                 cleaned.append(fixed)
                 continue
             else:
-                # Canli dogrulanamadi ve piyasa fiyatinin %65'inin altinda -> taksit/hatali kart riski, ele!
                 bad = dict(o)
                 bad["ai_reason"] = f"Doğrulanamayan aşırı düşük kart fiyatı (piyasa ~{fmt_tl(market_anchor)})"
                 anomalies.append(bad)
                 continue
 
-        # Tek basina kalmis olsa bile arama kartindan gelip verified=False olan (regex fallback) supheli kayitlari canli dogrula
         if not o.get("verified") and not is_aggregator and live_checks < 2:
             live_checks += 1
             real_price, oos = verify_single_offer_live(o["link"])
@@ -2549,12 +2765,12 @@ def find_best_offers(session: cffi_requests.Session, prod: dict, state: dict) ->
 
     unique = _dedup_offers(raw_offers)
 
-    exact, alternatives, rejected = [], [], []
+    exact, raw_alternatives, rejected = [], [], []
     used_ai = False
 
     if use_ai and unique:
-        exact, alternatives, rejected = ai_verify_offers(prod, unique, state, primary_q)
-        if exact or alternatives or rejected:
+        exact, raw_alternatives, rejected = ai_verify_offers(prod, unique, state, primary_q)
+        if exact or raw_alternatives or rejected:
             used_ai = True
 
     if not used_ai:
@@ -2564,15 +2780,20 @@ def find_best_offers(session: cffi_requests.Session, prod: dict, state: dict) ->
             and matches_model_tokens(o["title"], primary_q)
             and not (ref and o["price"] < ref * 0.45)
         ]
+        raw_alternatives = _rule_based_close_alternatives(unique, exact, prod, primary_q)
 
-    # Son guvenlik katmani: batarya/aksesuarlari bir kez daha ele ve taksit/hatali kart fiyatlarini canli dogrula!
+    # Son guvenlik katmani: batarya/aksesuarlari ele ve taksit/anomali kartlarini canli dogrula
     exact = [o for o in exact if not is_accessory(o["title"], primary_q)]
     exact, anomalies = sanitize_and_verify_offers(exact, prod)
     rejected.extend(anomalies)
 
+    # Alt/ust model onerilerini de fiyat mantiklilik suzgecinden gecir (sadece gercekten mantikli kalanlar!)
+    raw_alternatives = [o for o in raw_alternatives if not is_accessory(o["title"], primary_q)]
+    smart_alternatives = filter_smart_alternatives(exact, raw_alternatives, prod)
+
     return {
         "exact": exact,
-        "alternatives": alternatives,
+        "alternatives": smart_alternatives,
         "rejected": rejected,
         "coupons": coupons,
         "used_ai": used_ai,
@@ -2717,7 +2938,7 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> bool:
             continue
 
         if text.startswith(("/start", "/yardim")):
-            ai_status = "AÇIK (Gemini)" if GEMINI_API_KEY else "KAPALI (GEMINI_API_KEY eklenmemiş)"
+            ai_status = "AÇIK (Otomatik Gemini Model Keşfi)" if GEMINI_API_KEY else "KAPALI (GEMINI_API_KEY eklenmemiş)"
             send_tg(
                 f"Fiyat ve Kupon Takip Botu Aktif ({TOTAL_STORE_COUNT} Kaynak)\n"
                 f"Yapay Zeka Denetimi: {ai_status}\n"
@@ -2725,7 +2946,7 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> bool:
                 "• Link at (sonuna hedef fiyat yazabilirsin): https://... 15000\n"
                 "• /ekle Philips XC8156/10 — Link olmadan doğrudan model adıyla takip et\n"
                 "• /liste — Güncel taramayı yapıp takip listesini göster\n"
-                "• /analiz 1 — AI ile 19 mağazadaki tüm ilan ve ihtimalleri raporla\n"
+                "• /analiz 1 — AI ile 19 mağaza + mantıklı 1 alt/üst model önerilerini raporla\n"
                 "• /hedef 1 14500 — Hedef fiyat belirle\n"
                 "• /sorgu 1 Philips XC8156/10 — Arama adını düzelt ve yeniden tara\n"
                 "• /kupon 1 philips, 8156, süpürge — Kupon kelimelerini ayarla\n"
@@ -2991,10 +3212,15 @@ def _send_analysis_report(p: dict, scan_res: dict) -> None:
         lines.append("\nOnaylanan Birebir İlan: Bulunamadı")
 
     if alts:
-        lines.append("\nDeğerlendirilebilecek Alternatif İhtimaller:")
+        lines.append("\nMantıklı Alt / Üst Model Önerileri:")
         for a in alts[:3]:
-            r = f" ({a['ai_reason']})" if a.get("ai_reason") else ""
-            lines.append(f"• {a['store']}: {fmt_tl(a['price'])} — {a['title'][:45]}{r}")
+            badge = a.get("alt_badge") or "Yakın Model"
+            r = f" — {a['ai_reason']}" if a.get("ai_reason") else ""
+            lines.append(
+                f"• [{badge}] {a['store']}: {fmt_tl(a['price'])}\n"
+                f"  {a['title'][:55]}{r}\n"
+                f"  Link: {a['link']}"
+            )
 
     if rejected:
         lines.append(f"\nElenen / Anomali İlanlar ({len(rejected)} adet):")
@@ -3006,9 +3232,40 @@ def _send_analysis_report(p: dict, scan_res: dict) -> None:
         comment = ai_evaluate_deal(p, exact[0], ["Manuel analiz"], alts)
         if comment:
             lines.append(f"\nAI Değerlendirmesi:\n{comment}")
-        lines.append(f"\nEn ucuz onaylı link: {exact[0]['link']}")
+        lines.append(f"\nEn ucuz birebir link: {exact[0]['link']}")
 
     send_tg("\n".join(lines))
+
+
+def _notify_hot_alternatives(p: dict, exact: list[dict], alternatives: list[dict], state: dict) -> None:
+    """Fiyati hedef urune gore gercekten cok mantikli bir alt/ust model firsati yakalanirsa ayri oneri mesaji atar."""
+    if not exact or not alternatives:
+        return
+    seen_alts = set(state.setdefault("seen_alt_deals", []))
+    exact_best = exact[0]["price"]
+
+    for a in alternatives:
+        if not a.get("is_hot_alt"):
+            continue
+        # Fiyat 250 TL kova bazinda tekillestirilir (ayni firsat her 10 dk'da tekrar mesaj atmasin)
+        price_bucket = int(a["price"] // 250) * 250
+        key_raw = f"alt:{p.get('uid') or p['id']}:{a['store']}:{a['title'][:40].lower()}:{price_bucket}"
+        alt_hash = hashlib.sha256(key_raw.encode()).hexdigest()
+        if alt_hash in seen_alts:
+            continue
+        seen_alts.add(alt_hash)
+        state["seen_alt_deals"].append(alt_hash)
+
+        send_tg(
+            f"ALT / ÜST MODEL FIRSATI ÖNERİSİ (#{p['id']})\n"
+            f"Takip edilen: {p.get('canonical_name') or p['search_query']} (En ucuz: {fmt_tl(exact_best)})\n\n"
+            f"Öneri: {a.get('alt_badge', 'Yakın Model')}\n"
+            f"Fiyat: {fmt_tl(a['price'])} ({a['store']})\n"
+            f"İlan: {a['title'][:75]}\n"
+            f"Not: {a.get('ai_reason') or 'Fiyat avantajı nedeniyle değerlendirilebilir.'}\n"
+            f"Link: {a['link']}"
+        )
+        break
 
 
 def run_scans(session: cffi_requests.Session, state: dict) -> None:
@@ -3035,10 +3292,10 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
                 alt_block = ""
                 if alternatives:
                     alt_lines = "\n".join(
-                        f"• {a['store']}: {fmt_tl(a['price'])} — {a['title'][:45]} ({a.get('ai_reason', '')})"
+                        f"• [{a.get('alt_badge', 'Yakın')}] {a['store']}: {fmt_tl(a['price'])} — {a['title'][:45]}"
                         for a in alternatives[:3]
                     )
-                    alt_block = f"\n\nAI'ın bulduğu yakın ihtimaller:\n{alt_lines}"
+                    alt_block = f"\n\nMantıklı yakın ihtimaller:\n{alt_lines}"
                 send_tg(
                     f"Ürün #{p['id']} eklendi ancak {TOTAL_STORE_COUNT} kaynakta '{name_hint}' için birebir eşleşen ilan onaylanamadı.\n"
                     f"Denenen kısa aramalar: {' | '.join(sq_list[:4])}"
@@ -3086,7 +3343,7 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
             if alternatives:
                 alt0 = alternatives[0]
                 extra_notes.append(
-                    f"Yakın ihtimal: {fmt_tl(alt0['price'])} ({alt0['title'][:38]} — {alt0.get('ai_reason', '')})"
+                    f"Mantıklı alternatif [{alt0.get('alt_badge', 'Yakın')}]: {fmt_tl(alt0['price'])} ({alt0['title'][:42]})"
                 )
             deal_comment = ai_evaluate_deal(p, best, [], alternatives) if scan_res["used_ai"] else ""
             if deal_comment:
@@ -3137,6 +3394,9 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
                     f"{ai_line}"
                     f"Link: {best['link']}"
                 )
+
+            if not force_analysis:
+                _notify_hot_alternatives(p, offers, alternatives, state)
 
         for c_text in coupons:
             c_hash, legacy_hash = _coupon_hash_keys(p, "ty", c_text)
