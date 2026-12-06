@@ -22,7 +22,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL_OVERRIDE = os.getenv("GEMINI_MODEL", "").strip()
 MAX_COUPON_AGE_HOURS = float(os.getenv("MAX_COUPON_AGE_HOURS", "2"))
 MAX_COUPON_AGE_SECONDS = int(MAX_COUPON_AGE_HOURS * 3600)
-AI_CACHE_VERSION = "v5"
+AI_CACHE_VERSION = "v6"
 PRICE_SCHEMA_VERSION = 3
 
 FALLBACK_GEMINI_MODELS = [
@@ -41,11 +41,35 @@ FALLBACK_GEMINI_MODELS = [
 DISCOVERED_GEMINI_ENDPOINTS: list[tuple[str, str]] | None = None
 LAST_AI_STATUS = "Henüz çağrılmadı"
 
-# Varsayilan aktif Turkiye firsat/kupon kaynaklari (ekstra ayar gerektirmez)
+MIN_DAILY_CHANNEL_POSTS = int(os.getenv("MIN_DAILY_CHANNEL_POSTS", "10"))
+
+# Varsayilan Turkiye firsat/kupon Telegram kanallari (erisilemeyenler 2 turda otomatik pasife alinir)
 DEFAULT_TG_CHANNELS = [
+    "indirimin_kralicelerii",
+    "firsatmerkezi",
     "donanimhabersicakfirsatlar",
     "kuponla",
     "indirimbakanligi",
+    "indirimkaplani",
+    "sicakfirsatlar",
+    "firsatavcisi",
+    "indirimhabercisi",
+    "kampanyavadisi",
+    "indirimkusu",
+    "amazonfirsatlari",
+    "indirimdelisi",
+    "firsatkolik",
+    "indirimvar",
+    "kuponavcisi",
+    "indirimperisi",
+    "firsatbufirsat",
+    "firsatkosesi",
+    "indirimrehberi",
+    "indirimcanavari",
+    "indirimbulucu",
+    "firsatyagmuru",
+    "indirimler",
+    "firsatdunyasi",
 ]
 DEFAULT_RSS_FEEDS = [
     "https://forum.donanimarsivi.com/forumlar/Sicakfirsatlar/index.rss",
@@ -53,6 +77,11 @@ DEFAULT_RSS_FEEDS = [
 ]
 
 EXTRA_FEEDS = [u.strip() for u in os.getenv("COUPON_FEEDS", "").split(",") if u.strip()]
+EXTRA_TG_CHANNELS = [
+    c.strip().lstrip("@").lower()
+    for c in os.getenv("TG_CHANNELS", "").split(",")
+    if c.strip()
+]
 
 TR_HEADERS = {
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.5",
@@ -132,6 +161,21 @@ MAIN_DEVICE_WORDS = (
     "fırın", "firin", "kombi", "klima", "ütü", "utu", "kahve", "blender",
     "monitör", "monitor", "laptop", "notebook", "yazıcı", "yazici",
 )
+
+CATEGORY_GROUPS = {
+    "vacuum": ("süpürge", "supurge", "speedpro", "aqua plus", "dikey süpürge", "robot süpürge"),
+    "lighting": ("ampul", "ledbulb", "led bulb", "led spot", "avize", "abajur", "lamba", "armatür", "armatur", "projektör", "projektor", "gu10", "e27", "e14"),
+    "cookware": ("tencere", "tava", "sahan", "düdüklü", "duduklu", "ingenio", "wok", "krep", "çaydanlık", "caydanlik"),
+    "personal_care": ("tıraş", "tiras", "epilatör", "epilator", "lumea", "diş fırçası", "dis fircasi", "saç kurutma", "sac kurutma", "saç düzleştirici", "sac duzlestirici", "saç şekillendirici", "sac sekillendirici"),
+    "coffee_tea": ("kahve makinesi", "espresso", "lattego", "çay makinesi", "cay makinesi", "kettle", "su ısıtıcı", "su isitici"),
+    "iron": ("ütü", "utu", "buhar kazanlı", "buhar kazanli"),
+    "kitchen_small": ("airfryer", "fritöz", "fritoz", "blender", "mikser", "tost makinesi", "ekmek kızartma", "mutfak robotu"),
+    "laundry_dish": ("çamaşır makinesi", "camasir makinesi", "kurutma makinesi", "bulaşık makinesi", "bulasik makinesi"),
+    "fridge_oven": ("buzdolabı", "buzdolabi", "derin dondurucu", "ankastre fırın", "davlumbaz"),
+    "tv_audio": ("televizyon", "smart tv", "oled tv", "qled", "soundbar", "kulaklık", "kulaklik"),
+    "hvac": ("kombi", "klima", "ısı pompası", "isi pompasi", "hava temizleyici", "nemlendirici"),
+}
+
 
 UNIT_SUFFIXES = {
     "w", "watt", "kw", "v", "volt", "a", "mah", "ah", "ml", "lt", "l",
@@ -352,6 +396,9 @@ def load_state() -> dict:
         data.setdefault("products", [])
         data.setdefault("seen_coupons", [])
         data.setdefault("seen_alt_deals", [])
+        data.setdefault("custom_tg_channels", [])
+        data.setdefault("disabled_tg_channels", [])
+        data.setdefault("tg_channel_stats", {})
         if data.get("ai_cache_version") != AI_CACHE_VERSION:
             data["ai_offer_cache"] = {}
             data["ai_cache_version"] = AI_CACHE_VERSION
@@ -379,6 +426,9 @@ def load_state() -> dict:
         "products": [],
         "seen_coupons": [],
         "seen_alt_deals": [],
+        "custom_tg_channels": [],
+        "disabled_tg_channels": [],
+        "tg_channel_stats": {},
         "ai_offer_cache": {},
         "ai_cache_version": AI_CACHE_VERSION,
         "price_schema_version": PRICE_SCHEMA_VERSION,
@@ -509,6 +559,28 @@ def is_accessory(title: str, query: str) -> bool:
                 return True
 
     return False
+
+
+def detect_product_categories(text: str) -> set[str]:
+    low = (text or "").lower()
+    cats = set()
+    for cname, words in CATEGORY_GROUPS.items():
+        for w in words:
+            if re.search(rf"(?<![a-zğüşöçı0-9]){re.escape(w)}(?![a-zğüşöçı0-9])", low):
+                cats.add(cname)
+                break
+    return cats
+
+
+def categories_conflict(target_text: str, cand_title: str) -> bool:
+    """Hedef urun bir kategoride (orn. supurge), aday ilan baska bir kategoride (orn. ampul/kahve) ise True doner."""
+    t_cats = detect_product_categories(target_text)
+    if not t_cats:
+        return False
+    c_cats = detect_product_categories(cand_title)
+    if not c_cats:
+        return False
+    return len(t_cats & c_cats) == 0
 
 
 def extract_model_codes(text: str) -> list[str]:
@@ -1056,7 +1128,7 @@ def call_gemini_json(prompt: str, temperature: float = 0.1) -> dict | None:
                 "generationConfig": gen_cfg,
             }
             try:
-                resp = cffi_requests.post(url, json=payload, timeout=25)
+                resp = cffi_requests.post(url, json=payload, timeout=18)
                 if resp.status_code != 200:
                     err_detail = ""
                     try:
@@ -1424,7 +1496,18 @@ def _offer_cache_key(prod: dict, offer: dict) -> str:
 
 
 def _select_ai_candidate_pool(prod: dict, candidates: list[dict], primary_q: str) -> list[dict]:
-    non_acc = [o for o in candidates if not is_accessory(o["title"], primary_q)]
+    """
+    AI doğrulama havuzunu akıllı oluşturur:
+    - Birebir model-uyumlu ilanlara öncelik verir (mağaza çeşitliliğiyle en fazla 14 ilan).
+    - Alternatif (alt/üst model) havuzundan alakasız kategorileri (örn. süpürgede ampul/spot),
+      farklı parça sayısını (örn. 12 parça sette tekli tava) ve mantıksız fiyat bandını (< %48 veya > %120)
+      baştan ayıklar; hedef fiyata en yakın 1 alt / 1 üst modelleri AI'a gönderir.
+    """
+    target_ctx = f"{prod.get('canonical_name') or ''} {primary_q} {prod.get('coupon_keywords') or ''}"
+    non_acc = [
+        o for o in candidates
+        if not is_accessory(o["title"], primary_q) and not categories_conflict(target_ctx, o["title"])
+    ]
     if not non_acc:
         return candidates[:8]
 
@@ -1437,7 +1520,16 @@ def _select_ai_candidate_pool(prod: dict, candidates: list[dict], primary_q: str
             other.append(o)
 
     strong.sort(key=lambda x: x["price"])
-    other.sort(key=lambda x: x["price"])
+
+    # Gercekci fiyat referansi (birebir en ucuz ilandan, yoksa onceki fiyattan)
+    price_anchor = None
+    if strong:
+        if len(strong) >= 2 and strong[0]["price"] < strong[1]["price"] * 0.50:
+            price_anchor = strong[1]["price"]
+        else:
+            price_anchor = strong[0]["price"]
+    else:
+        price_anchor = prod.get("last_price") or prod.get("reference_price")
 
     diverse_strong = []
     overflow_strong = []
@@ -1451,11 +1543,38 @@ def _select_ai_candidate_pool(prod: dict, candidates: list[dict], primary_q: str
         else:
             overflow_strong.append(o)
 
-    # Yakın alt/ust modelleri de yakalamak icin other havuzundan (en fazla 6 farkli baslik) al
+    # Alternatif havuzu: parca/kapasite ve mantikli fiyat bandi (%48 - %120) filtresi
+    target_specs = extract_spec_tags(target_ctx)
+    target_parca = {s for s in target_specs if s.endswith("parca")}
+    target_series = extract_core_series_tokens(target_ctx)
+
+    filtered_other = []
+    for o in other:
+        if target_parca:
+            cand_parca = {s for s in extract_spec_tags(o["title"]) if s.endswith("parca")}
+            if cand_parca != target_parca:
+                continue
+        if price_anchor and not (price_anchor * 0.48 <= o["price"] <= price_anchor * 1.20):
+            continue
+        filtered_other.append(o)
+
+    # Hedef fiyata en yakin ve ortak seri/kategori kelimesi yuksek olanlari one al
+    def alt_rank(o: dict) -> tuple:
+        c_toks = extract_core_series_tokens(o["title"])
+        overlap = len(target_series & c_toks)
+        if price_anchor:
+            rel_dist = abs(o["price"] - price_anchor) / price_anchor
+        else:
+            rel_dist = 0.0
+        return (-overlap, rel_dist, o["price"])
+
+    filtered_other.sort(key=alt_rank)
+
     diverse_other = []
     seen_t = set()
-    for o in other:
-        t_sig = re.sub(r"[^a-z0-9]", "", o["title"].lower())[:28]
+    for o in filtered_other:
+        c_codes = extract_model_codes(o["title"])
+        t_sig = ("|".join(c.lower() for c in c_codes)) if c_codes else re.sub(r"[^a-z0-9ğüşöçı]", "", o["title"].lower())[:48]
         if t_sig not in seen_t:
             seen_t.add(t_sig)
             diverse_other.append(o)
@@ -1618,7 +1737,8 @@ def filter_smart_alternatives(exact: list[dict], raw_alternatives: list[dict], p
     deduped = []
     seen_titles = set()
     for s in smart:
-        tsig = re.sub(r"[^a-z0-9]", "", s["title"].lower())[:32]
+        c_codes = extract_model_codes(s["title"])
+        tsig = ("|".join(c.lower() for c in c_codes)) if c_codes else re.sub(r"[^a-z0-9ğüşöçı]", "", s["title"].lower())[:48]
         if tsig not in seen_titles:
             seen_titles.add(tsig)
             deduped.append(s)
@@ -2323,7 +2443,7 @@ def get_product_search_queries(prod: dict) -> list[str]:
 
 # ---------- 1. Katman: 19 Kaynakli Paralel Hizli Tarayicilar ----------
 
-def _http_get(url: str, timeout: int = 12, use_tr_cookies: bool = False):
+def _http_get(url: str, timeout: int = 8, use_tr_cookies: bool = False):
     kwargs = {
         "impersonate": "chrome",
         "timeout": timeout,
@@ -2417,14 +2537,15 @@ def _build_store_search_url(store_cfg: dict, query: str) -> str:
     return store_cfg["url_tpl"].format(q=q_enc, q_path=q_path)
 
 
-def scan_retail_store(store_cfg: dict, queries: list[str], primary_q: str, ref_price: float | None, strict_filter: bool = True) -> list[dict]:
+def scan_retail_store(store_cfg: dict, queries: list[str], primary_q: str, ref_price: float | None, strict_filter: bool = True, target_ctx: str = "") -> list[dict]:
     collected = []
     for q in queries[:2]:
         try:
             url = _build_store_search_url(store_cfg, q)
-            resp = _http_get(url, timeout=12)
+            resp = _http_get(url, timeout=7)
             if resp.status_code != 200:
-                continue
+                # 403/429/503 engeli varsa ayni magazaya ikinci kez vakit harcama
+                break
             res = _parse_retail_store_html(
                 resp.text,
                 store_cfg,
@@ -2433,11 +2554,14 @@ def scan_retail_store(store_cfg: dict, queries: list[str], primary_q: str, ref_p
                 strict_filter=strict_filter,
                 page_url=str(resp.url),
             )
+            if target_ctx:
+                res = [o for o in res if not categories_conflict(target_ctx, o["title"])]
             if res:
                 collected.extend(res)
                 break
         except Exception:
-            continue
+            # Zaman asimi/baglanti hatasinda ikinci sorguyu bekleme
+            break
     return collected
 
 
@@ -2574,18 +2698,21 @@ def scan_with_playwright(prod: dict, queries: list[str], strict_filter: bool = T
     return offers
 
 
-def verify_single_offer_live(url: str) -> tuple[float | None, bool]:
+def verify_single_offer_live(url: str, allow_browser: bool = True) -> tuple[float | None, bool]:
     if not is_product_page_url(url):
         return None, False
 
     try:
-        resp = _http_get(url, timeout=12, use_tr_cookies=True)
+        resp = _http_get(url, timeout=8, use_tr_cookies=True)
         if resp.status_code == 200 and not _is_country_redirect(str(resp.url)):
             parsed = _parse_direct_page_html(resp.text, url)
             if parsed:
                 return parsed[0]["price"], False
     except Exception:
         pass
+
+    if not allow_browser:
+        return None, False
 
     try:
         from playwright.sync_api import sync_playwright
@@ -2603,8 +2730,8 @@ def verify_single_offer_live(url: str) -> tuple[float | None, bool]:
                 ),
             )
             page = context.new_page()
-            page.goto(url, wait_until="domcontentloaded", timeout=20000)
-            page.wait_for_timeout(2500)
+            page.goto(url, wait_until="domcontentloaded", timeout=12000)
+            page.wait_for_timeout(1800)
             html = page.content()
             browser.close()
             parsed = _parse_direct_page_html(html, url)
@@ -2638,9 +2765,9 @@ def sanitize_and_verify_offers(offers: list[dict], prod: dict) -> tuple[list[dic
         is_aggregator = store_base in ("Akakçe", "Cimri", "Epey", "Trendyol")
         is_suspicious_low = bool(market_anchor and o["price"] < market_anchor * 0.65)
 
-        if is_suspicious_low and not is_aggregator and live_checks < 2:
+        if is_suspicious_low and not is_aggregator and live_checks < 1:
             live_checks += 1
-            real_price, oos = verify_single_offer_live(o["link"])
+            real_price, oos = verify_single_offer_live(o["link"], allow_browser=True)
             if oos:
                 bad = dict(o)
                 bad["ai_reason"] = "Stok tükendi (canlı doğrulama)"
@@ -2660,9 +2787,9 @@ def sanitize_and_verify_offers(offers: list[dict], prod: dict) -> tuple[list[dic
                 anomalies.append(bad)
                 continue
 
-        if not o.get("verified") and not is_aggregator and live_checks < 2:
+        if not o.get("verified") and not is_aggregator and live_checks < 1:
             live_checks += 1
-            real_price, oos = verify_single_offer_live(o["link"])
+            real_price, oos = verify_single_offer_live(o["link"], allow_browser=False)
             if oos:
                 bad = dict(o)
                 bad["ai_reason"] = "Stok tükendi"
@@ -2718,14 +2845,15 @@ def find_best_offers(session: cffi_requests.Session, prod: dict, state: dict) ->
     raw_offers, coupons = [], []
     diag: dict[str, int] = {}
 
+    target_ctx = f"{prod.get('canonical_name') or ''} {primary_q} {prod.get('coupon_keywords') or ''}"
     tasks = {}
-    with ThreadPoolExecutor(max_workers=10) as ex:
+    with ThreadPoolExecutor(max_workers=14) as ex:
         if queries:
             tasks[ex.submit(scan_akakce, queries, primary_q, ref, strict)] = "Akakçe"
             tasks[ex.submit(scan_cimri, queries, primary_q, ref, strict)] = "Cimri"
             tasks[ex.submit(scan_trendyol_search, queries, primary_q, ref, strict)] = "Trendyol"
             for cfg in RETAIL_STORES:
-                tasks[ex.submit(scan_retail_store, cfg, queries, primary_q, ref, strict)] = cfg["name"]
+                tasks[ex.submit(scan_retail_store, cfg, queries, primary_q, ref, strict, target_ctx)] = cfg["name"]
 
         if prod.get("trendyol_id"):
             ty_url = prod.get("trendyol_url") or prod["original_url"]
@@ -2810,6 +2938,64 @@ def _coupon_hash_keys(prod: dict, prefix: str, suffix_data: str) -> tuple[str, s
     return primary, legacy
 
 
+MAX_AI_COUPON_CHECKS_PER_RUN = 12
+
+
+def parse_tg_channel_tokens(raw_text: str) -> tuple[list[str], list[str]]:
+    """
+    Metin icindeki Telegram kanal linklerini (https://t.me/kanal, t.me/s/kanal) veya @kanal adlarini cikarir.
+    Donus: (gecerli_herkese_acik_kanallar, ozel_davet_linkleri)
+    """
+    channels: list[str] = []
+    private_links: list[str] = []
+    seen = set()
+
+    for m in re.finditer(r"(?:https?://)?(?:t\.me|telegram\.me)/(?:s/)?([^\s/?#]+)", raw_text or "", flags=re.IGNORECASE):
+        token = m.group(1).strip().rstrip(".,;)")
+        if not token:
+            continue
+        if token.startswith("+") or token.lower() == "joinchat":
+            private_links.append(m.group(0))
+            continue
+        low = token.lower()
+        if re.fullmatch(r"[a-z0-9_]{4,64}", low) and low not in seen:
+            seen.add(low)
+            channels.append(low)
+
+    if not channels and not private_links:
+        for tok in re.split(r"[\s,;]+", (raw_text or "").strip()):
+            tok = tok.strip().lstrip("@").lower()
+            if re.fullmatch(r"[a-z0-9_]{4,64}", tok) and tok not in seen:
+                seen.add(tok)
+                channels.append(tok)
+
+    return channels, private_links
+
+
+def get_active_tg_channels(state: dict) -> list[str]:
+    """Varsayilan + .env + kullanici tarafindan eklenen aktif Telegram kanallarini tekillestirerek dondurur."""
+    disabled = {c.lower() for c in (state.get("disabled_tg_channels") or [])}
+    custom = [c.lower() for c in (state.get("custom_tg_channels") or []) if c]
+    ordered = custom + EXTRA_TG_CHANNELS + DEFAULT_TG_CHANNELS
+    result = []
+    seen = set()
+    for ch in ordered:
+        c = ch.strip().lstrip("@").lower()
+        if not c or c in seen or c in disabled:
+            continue
+        seen.add(c)
+        result.append(c)
+    return result
+
+
+def _coupon_content_hash(prod: dict, text: str) -> str:
+    """Farkli kanallarda birebir ayni kupon paylasildiginda tekrar bildirim atilmasini engeller."""
+    no_urls = re.sub(r"https?://\S+", " ", text or "", flags=re.IGNORECASE)
+    norm = re.sub(r"[^a-z0-9ğüşöçı]", "", no_urls.lower())[:90]
+    uid = prod.get("uid") or str(prod["id"])
+    return hashlib.sha256(f"content:uid:{uid}:{norm}".encode()).hexdigest()
+
+
 def _match_and_notify_coupon(
     state: dict,
     seen: set,
@@ -2817,13 +3003,14 @@ def _match_and_notify_coupon(
     text: str,
     link: str,
     published_utc: datetime | None,
+    diag: dict,
 ) -> None:
     fresh, age_label = is_fresh_coupon(published_utc)
     if not fresh:
         return
 
     low = text.lower()
-    if not any(w in low for w in ("kupon", "kod", "indirim", "tık hızı", "sepette", "fırsat")):
+    if not any(w in low for w in ("kupon", "kod", "indirim", "tık hızı", "sepette", "fırsat", "tl", "₺", "%")):
         return
 
     is_general_coupon = any(g in low for g in GENERAL_COUPON_TRIGGERS)
@@ -2836,15 +3023,21 @@ def _match_and_notify_coupon(
             continue
 
         c_hash, legacy_hash = _coupon_hash_keys(prod, source_name, f"{link}:{text[:80]}")
-        if c_hash in seen or legacy_hash in seen:
+        content_hash = _coupon_content_hash(prod, text)
+        if c_hash in seen or legacy_hash in seen or content_hash in seen:
             continue
 
         seen.add(c_hash)
+        seen.add(content_hash)
         state["seen_coupons"].append(c_hash)
+        state["seen_coupons"].append(content_hash)
 
         ai_comment = ""
         prob_badge = ""
         if GEMINI_API_KEY:
+            if diag["ai_checked"] >= MAX_AI_COUPON_CHECKS_PER_RUN and not keyword_hit:
+                continue
+            diag["ai_checked"] += 1
             ev = ai_evaluate_coupon(prod, source_name, text)
             if ev is not None:
                 if not ev.get("relevant") or str(ev.get("probability", "")).lower() == "düşük":
@@ -2861,44 +3054,185 @@ def _match_and_notify_coupon(
             f"{ai_block}"
             f"Link: {link}"
         )
+        diag["sent"] += 1
 
 
-def check_all_coupon_sources(session: cffi_requests.Session, state: dict) -> None:
-    if not state["products"]:
-        return
-    seen = set(state.get("seen_coupons", []))
-
-    for channel in DEFAULT_TG_CHANNELS:
-        try:
-            resp = session.get(f"https://t.me/s/{channel}", timeout=15)
-            if resp.status_code != 200:
+def _fetch_tg_channel_items(channel: str) -> tuple[str, list[dict], str | None]:
+    items = []
+    try:
+        resp = _http_get(f"https://t.me/s/{channel}", timeout=6)
+        if resp.status_code != 200:
+            return channel, [], f"HTTP{resp.status_code}"
+        soup = BeautifulSoup(resp.text, "html.parser")
+        wraps = soup.select(".tgme_widget_message_wrap")
+        if not wraps:
+            return channel, [], "kapalı/yok"
+        for wrap in wraps[-25:]:
+            text_el = wrap.select_one(".tgme_widget_message_text")
+            link_el = wrap.select_one("a.tgme_widget_message_date")
+            time_el = wrap.select_one("a.tgme_widget_message_date time[datetime], time[datetime]")
+            if not text_el or not time_el:
                 continue
-            soup = BeautifulSoup(resp.text, "html.parser")
-            for wrap in soup.select(".tgme_widget_message_wrap")[-20:]:
-                text_el = wrap.select_one(".tgme_widget_message_text")
-                link_el = wrap.select_one("a.tgme_widget_message_date")
-                time_el = wrap.select_one("a.tgme_widget_message_date time[datetime], time[datetime]")
-                if not text_el or not time_el:
-                    continue
-                pub_dt = parse_iso_utc(time_el.get("datetime", ""))
-                msg_text = text_el.get_text(" ", strip=True)
-                msg_link = link_el["href"] if link_el and link_el.get("href") else f"https://t.me/{channel}"
-                _match_and_notify_coupon(state, seen, f"@{channel}", msg_text, msg_link, pub_dt)
-        except Exception:
+            pub_dt = parse_iso_utc(time_el.get("datetime", ""))
+            msg_text = text_el.get_text(" ", strip=True)
+            msg_link = link_el["href"] if link_el and link_el.get("href") else f"https://t.me/{channel}"
+            items.append({"text": msg_text, "link": msg_link, "pub_dt": pub_dt})
+        if not items:
+            return channel, [], "boş"
+        return channel, items, None
+    except Exception as e:
+        return channel, [], type(e).__name__
+
+
+def _fetch_rss_feed_items(feed_url: str) -> tuple[str, list[dict], str | None]:
+    source = urlparse(feed_url).netloc.replace("www.", "")
+    items = []
+    try:
+        resp = _http_get(feed_url, timeout=7)
+        if resp.status_code != 200:
+            return source, [], f"{source}:HTTP{resp.status_code}"
+        parsed = feedparser.parse(resp.text)
+        for entry in parsed.entries[:20]:
+            pub_dt = parse_feed_entry_utc(entry)
+            title = entry.get("title", "")
+            summary = entry.get("summary", "")
+            link = entry.get("link", feed_url)
+            items.append({"text": f"{title} {summary}", "link": link, "pub_dt": pub_dt})
+        if not items:
+            return source, [], f"{source}:boş/engel"
+        return source, items, None
+    except Exception as e:
+        return source, [], f"{source}:{type(e).__name__}"
+
+
+def format_coupon_diag_line(diag: dict | None) -> str:
+    if not diag:
+        return "Henüz taranmadı"
+    hot_cnt = diag.get("tg_hot_channels", 0)
+    ok_tg = diag.get("tg_ok_channels", 0)
+    base = (
+        f"Telegram={diag.get('tg_fresh', 0)} taze ({ok_tg} aktif kanal, {hot_cnt} tanesi 10+/gün) | "
+        f"Forum={diag.get('rss_fresh', 0)} taze ({diag.get('rss_read', 0)} okundu)"
+    )
+    errs = diag.get("err") or []
+    if errs:
+        base += f" | Erişilemeyen: {len(errs)} kaynak"
+    return base
+
+
+def check_all_coupon_sources(session: cffi_requests.Session, state: dict) -> dict:
+    now_utc = datetime.now(timezone.utc)
+    channels = get_active_tg_channels(state)
+    custom_set = {c.lower() for c in (state.get("custom_tg_channels") or [])}
+    ch_stats = state.setdefault("tg_channel_stats", {})
+    disabled = state.setdefault("disabled_tg_channels", [])
+
+    diag = {
+        "tg_checked": len(channels),
+        "tg_ok_channels": 0,
+        "tg_hot_channels": 0,
+        "tg_read": 0,
+        "tg_fresh": 0,
+        "rss_read": 0,
+        "rss_fresh": 0,
+        "ok": [],
+        "err": [],
+        "auto_disabled": [],
+        "ai_checked": 0,
+        "sent": 0,
+        "checked_at": now_utc.isoformat(),
+    }
+
+    seen = set(state.get("seen_coupons", []))
+    tg_results = []
+    rss_results = []
+
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        futs = {}
+        for ch in channels:
+            futs[ex.submit(_fetch_tg_channel_items, ch)] = "tg"
+        for fu in DEFAULT_RSS_FEEDS + EXTRA_FEEDS:
+            futs[ex.submit(_fetch_rss_feed_items, fu)] = "rss"
+        for fut in as_completed(futs):
+            kind = futs[fut]
+            try:
+                res = fut.result()
+                if kind == "tg":
+                    tg_results.append(res)
+                else:
+                    rss_results.append(res)
+            except Exception:
+                pass
+
+    has_products = bool(state.get("products"))
+
+    for ch, items, err in tg_results:
+        prev = ch_stats.get(ch) or {}
+        if err:
+            diag["err"].append(f"@{ch}:{err}")
+            fail_streak = int(prev.get("fail_streak", 0)) + 1
+            ch_stats[ch] = {
+                "posts_24h": 0,
+                "fresh_2h": 0,
+                "read": 0,
+                "fail_streak": fail_streak,
+                "status": "dead",
+                "error": err,
+                "checked_at": now_utc.isoformat(),
+            }
+            if ch not in custom_set and fail_streak >= 2 and err in ("kapalı/yok", "HTTP404", "boş"):
+                if ch not in disabled:
+                    disabled.append(ch)
+                    diag["auto_disabled"].append(f"@{ch}")
             continue
 
-    for feed_url in DEFAULT_RSS_FEEDS + EXTRA_FEEDS:
-        try:
-            parsed = feedparser.parse(feed_url)
-            source = urlparse(feed_url).netloc.replace("www.", "")
-            for entry in parsed.entries[:20]:
-                pub_dt = parse_feed_entry_utc(entry)
-                title = entry.get("title", "")
-                summary = entry.get("summary", "")
-                link = entry.get("link", feed_url)
-                _match_and_notify_coupon(state, seen, source, f"{title} {summary}", link, pub_dt)
-        except Exception:
+        posts_24h = 0
+        fresh_2h = 0
+        for it in items:
+            pub = it["pub_dt"]
+            if pub is not None:
+                age = (now_utc - pub).total_seconds()
+                if -300 <= age <= 86400:
+                    posts_24h += 1
+            fresh, _ = is_fresh_coupon(pub, now_utc)
+            if fresh:
+                fresh_2h += 1
+                diag["tg_fresh"] += 1
+                if has_products:
+                    _match_and_notify_coupon(state, seen, f"@{ch}", it["text"], it["link"], pub, diag)
+
+        status = "hot" if posts_24h >= MIN_DAILY_CHANNEL_POSTS else ("low" if posts_24h > 0 else "idle")
+        ch_stats[ch] = {
+            "posts_24h": posts_24h,
+            "fresh_2h": fresh_2h,
+            "read": len(items),
+            "capped": len(items) >= 20 and posts_24h >= len(items),
+            "fail_streak": 0,
+            "status": status,
+            "error": "",
+            "checked_at": now_utc.isoformat(),
+        }
+        diag["ok"].append(f"@{ch}")
+        diag["tg_ok_channels"] += 1
+        diag["tg_read"] += len(items)
+        if posts_24h >= MIN_DAILY_CHANNEL_POSTS:
+            diag["tg_hot_channels"] += 1
+
+    for src_name, items, err in rss_results:
+        if err:
+            diag["err"].append(err)
             continue
+        diag["ok"].append(src_name)
+        diag["rss_read"] += len(items)
+        for it in items:
+            fresh, _ = is_fresh_coupon(it["pub_dt"], now_utc)
+            if fresh:
+                diag["rss_fresh"] += 1
+                if has_products:
+                    _match_and_notify_coupon(state, seen, src_name, it["text"], it["link"], it["pub_dt"], diag)
+
+    state["last_coupon_diag"] = diag
+    return diag
 
 
 # ---------- Telegram Komutlari ----------
@@ -2923,10 +3257,12 @@ def _send_product_list(state: dict) -> None:
     send_tg("\n\n".join(lines))
 
 
-def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> bool:
+def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> tuple[bool, bool, bool]:
     offset = state.get("last_update_id", 0) + 1
     data = tg_call("getUpdates", {"offset": offset, "timeout": 1})
     requested_list = False
+    requested_coupons = False
+    requested_channels = False
 
     for upd in data.get("result", []):
         state["last_update_id"] = max(state.get("last_update_id", 0), upd["update_id"])
@@ -2950,6 +3286,10 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> bool:
                 "• /hedef 1 14500 — Hedef fiyat belirle\n"
                 "• /sorgu 1 Philips XC8156/10 — Arama adını düzelt ve yeniden tara\n"
                 "• /kupon 1 philips, 8156, süpürge — Kupon kelimelerini ayarla\n"
+                "• /kuponlar — Kupon kaynaklarının son 2 saatlik canlı durumunu göster\n"
+                "• /kanallar — Takip edilen Telegram fırsat kanallarını (24s paylaşım sayısıyla) listele\n"
+                "• /kanalekle https://t.me/kanal — Yeni Telegram fırsat kanalı ekle (doğrudan t.me linki de atabilirsin)\n"
+                "• /kanalsil kanal_adi — Kanalı çıkar | /kanaltemizle — Günde 10 altı paylaşanları temizle\n"
                 "• /sifirla 1 (veya /sifirla hepsi) — Fiyat geçmişini sıfırla\n"
                 "• /sil 1 2 — Ürünü sil (kalanlar otomatik 1, 2, 3... diye yeniden sıralanır)"
             )
@@ -3094,6 +3434,74 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> bool:
                         break
             else:
                 send_tg("Kullanım: /sorgu 1 Philips XC8156/10")
+        elif text.startswith("/kuponlar"):
+            requested_coupons = True
+        elif text.startswith("/kanallar"):
+            requested_channels = True
+        elif text.startswith("/kanalekle"):
+            body = text.split(maxsplit=1)[1] if len(text.split(maxsplit=1)) > 1 else ""
+            new_chs, privs = parse_tg_channel_tokens(body)
+            if not new_chs and not privs:
+                send_tg("Kullanım: /kanalekle https://t.me/indirimin_kralicelerii (birden fazla link atabilirsin)")
+            else:
+                custom = state.setdefault("custom_tg_channels", [])
+                disabled = state.setdefault("disabled_tg_channels", [])
+                added = []
+                for ch in new_chs:
+                    if ch in disabled:
+                        disabled.remove(ch)
+                    if ch not in custom:
+                        custom.append(ch)
+                        added.append(f"@{ch}")
+                msg_parts = []
+                if added:
+                    msg_parts.append("Kupon kanallarına eklendi: " + ", ".join(added))
+                    requested_channels = True
+                elif new_chs:
+                    msg_parts.append("Bu kanallar zaten takip listesinde.")
+                if privs:
+                    msg_parts.append("Not: Özel davet linkleri (t.me/+...) web önizlemesine kapalı olduğu için eklenemez; sadece herkese açık t.me/kullanici_adi kanalları desteklenir.")
+                send_tg("\n".join(msg_parts))
+        elif text.startswith("/kanalsil"):
+            body = text.split(maxsplit=1)[1] if len(text.split(maxsplit=1)) > 1 else ""
+            rem_chs, _ = parse_tg_channel_tokens(body)
+            if not rem_chs:
+                send_tg("Kullanım: /kanalsil kanal_adi")
+            else:
+                custom = state.setdefault("custom_tg_channels", [])
+                disabled = state.setdefault("disabled_tg_channels", [])
+                removed = []
+                for ch in rem_chs:
+                    if ch in custom:
+                        custom.remove(ch)
+                    if ch not in disabled:
+                        disabled.append(ch)
+                    removed.append(f"@{ch}")
+                send_tg("Kupon kanallarından çıkarıldı: " + ", ".join(removed))
+        elif text.startswith("/kanaltemizle"):
+            stats = state.get("tg_channel_stats") or {}
+            disabled = state.setdefault("disabled_tg_channels", [])
+            custom = state.setdefault("custom_tg_channels", [])
+            active = get_active_tg_channels(state)
+            removed = []
+            for ch in active:
+                st = stats.get(ch)
+                if not st:
+                    continue
+                if st.get("status") == "dead" or int(st.get("posts_24h", 0)) < MIN_DAILY_CHANNEL_POSTS:
+                    if ch not in disabled:
+                        disabled.append(ch)
+                    if ch in custom:
+                        custom.remove(ch)
+                    removed.append(f"@{ch} ({st.get('posts_24h', 0)}/24s)")
+            if removed:
+                send_tg(
+                    f"Son 24 saatte {MIN_DAILY_CHANNEL_POSTS} altı paylaşım yapan veya kapalı {len(removed)} kanal temizlendi:\n"
+                    + ", ".join(removed[:20])
+                )
+                requested_channels = True
+            else:
+                send_tg(f"Temizlenecek düşük aktiflikte kanal bulunamadı (tümü {MIN_DAILY_CHANNEL_POSTS}+/24s veya henüz ölçülmedi).")
         elif text.startswith("/kupon"):
             parts = text.split(maxsplit=2)
             if len(parts) == 3 and parts[1].isdigit():
@@ -3118,6 +3526,34 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> bool:
                 else:
                     send_tg("Belirtilen numara listede bulunamadı. Kontrol için /liste yaz.")
         else:
+            # Kullanici dogrudan t.me/<kanal> linki attiysa urun degil kupon kanali olarak ekle!
+            if re.search(r"(?:https?://)?(?:t\.me|telegram\.me)/", text, flags=re.IGNORECASE) and not re.search(
+                r"(?:trendyol|hepsiburada|n11|amazon|akakce|cimri|vatan|mediamarkt|teknosa|evidea|koctas|ty\.gl)",
+                text,
+                flags=re.IGNORECASE,
+            ):
+                new_chs, privs = parse_tg_channel_tokens(text)
+                if new_chs or privs:
+                    custom = state.setdefault("custom_tg_channels", [])
+                    disabled = state.setdefault("disabled_tg_channels", [])
+                    added = []
+                    for ch in new_chs:
+                        if ch in disabled:
+                            disabled.remove(ch)
+                        if ch not in custom:
+                            custom.append(ch)
+                            added.append(f"@{ch}")
+                    msg_parts = []
+                    if added:
+                        msg_parts.append("Telegram fırsat kanalı olarak eklendi: " + ", ".join(added))
+                        requested_channels = True
+                    elif new_chs:
+                        msg_parts.append("Bu Telegram kanalı zaten kupon takibinde.")
+                    if privs:
+                        msg_parts.append("Not: Özel davet linkleri (t.me/+...) okunamaz; sadece herkese açık t.me/kullanici_adi kanalları desteklenir.")
+                    send_tg("\n".join(msg_parts))
+                    continue
+
             url_match = re.search(r"(https?://\S+)", text, flags=re.IGNORECASE)
             if url_match:
                 raw_url = re.sub(r"^https?://", lambda m: m.group(0).lower(), url_match.group(1), flags=re.IGNORECASE)
@@ -3177,12 +3613,12 @@ def process_telegram_inbox(session: cffi_requests.Session, state: dict) -> bool:
     if opt_notes and not requested_list:
         send_tg("Mevcut ürünlerin arama sorguları sadeleştirildi:\n" + "\n".join(opt_notes))
 
-    return requested_list
+    return requested_list, requested_coupons, requested_channels
 
 
 # ---------- Ana Tarama Dongusu ----------
 
-def _send_analysis_report(p: dict, scan_res: dict) -> None:
+def _send_analysis_report(p: dict, scan_res: dict, coupon_diag: dict | None = None) -> None:
     exact = scan_res["exact"]
     alts = scan_res["alternatives"]
     rejected = scan_res["rejected"]
@@ -3199,6 +3635,7 @@ def _send_analysis_report(p: dict, scan_res: dict) -> None:
         f"AI Durumu: {LAST_AI_STATUS}",
         f"Kullanılan Kısa Aramalar: {' | '.join(sq_list[:4])}",
         f"Taranan Kaynak: {TOTAL_STORE_COUNT} mağaza | Sonuç verenler: {diag_line}",
+        f"Kupon Taraması (son {MAX_COUPON_AGE_HOURS:g} sa): {format_coupon_diag_line(coupon_diag)}",
     ]
     if p.get("must_have"):
         lines.append(f"Zorunlu Kriterler: {', '.join(p['must_have'])}")
@@ -3268,8 +3705,9 @@ def _notify_hot_alternatives(p: dict, exact: list[dict], alternatives: list[dict
         break
 
 
-def run_scans(session: cffi_requests.Session, state: dict) -> None:
+def run_scans(session: cffi_requests.Session, state: dict) -> dict:
     seen = set(state.get("seen_coupons", []))
+    pending_analyses: list[tuple[dict, dict]] = []
 
     for p in state["products"]:
         force_analysis = p.pop("force_analysis", False)
@@ -3283,7 +3721,7 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
         sq_list = get_product_search_queries(p)
 
         if force_analysis:
-            _send_analysis_report(p, scan_res)
+            pending_analyses.append((p, scan_res))
 
         if not offers:
             p["fail_count"] = p.get("fail_count", 0) + 1
@@ -3408,14 +3846,107 @@ def run_scans(session: cffi_requests.Session, state: dict) -> None:
                     f"{c_text}\nLink: {p.get('trendyol_url') or p['original_url']}"
                 )
 
-    check_all_coupon_sources(session, state)
+    coupon_diag = check_all_coupon_sources(session, state)
+
+    for prod_item, res_item in pending_analyses:
+        _send_analysis_report(prod_item, res_item, coupon_diag)
+
+    return coupon_diag
+
+
+def _format_ch_stat_line(ch: str, st: dict) -> str:
+    p24 = st.get("posts_24h", 0)
+    f2 = st.get("fresh_2h", 0)
+    plus = "+" if st.get("capped") else ""
+    return f"• @{ch} — 24s: {p24}{plus} gönderi | son {MAX_COUPON_AGE_HOURS:g}s: {f2} taze"
+
+
+def _send_channels_report(state: dict) -> None:
+    active = get_active_tg_channels(state)
+    stats = state.get("tg_channel_stats") or {}
+    disabled = state.get("disabled_tg_channels") or []
+
+    hot, low, dead = [], [], []
+    for ch in active:
+        st = stats.get(ch)
+        if not st:
+            low.append((0, ch, {"posts_24h": 0, "fresh_2h": 0}))
+        elif st.get("status") == "dead":
+            dead.append((ch, st.get("error", "hata")))
+        elif int(st.get("posts_24h", 0)) >= MIN_DAILY_CHANNEL_POSTS:
+            hot.append((int(st.get("posts_24h", 0)), ch, st))
+        else:
+            low.append((int(st.get("posts_24h", 0)), ch, st))
+
+    hot.sort(key=lambda x: x[0], reverse=True)
+    low.sort(key=lambda x: x[0], reverse=True)
+
+    lines = [
+        f"TELEGRAM FIRSAT KANALLARI ({len(active)} aktif)",
+        f"Yüksek aktiflik eşiği: Son 24 saatte {MIN_DAILY_CHANNEL_POSTS}+ gönderi",
+    ]
+    if hot:
+        lines.append(f"\nÇok Aktif Kanallar ({len(hot)} adet):")
+        for _, ch, st in hot[:18]:
+            lines.append(_format_ch_stat_line(ch, st))
+    else:
+        lines.append("\nÇok Aktif Kanal (10+/24s): Henüz tespit edilmedi.")
+
+    if low:
+        lines.append(f"\nDaha Az Aktif Kanallar ({len(low)} adet):")
+        for _, ch, st in low[:10]:
+            lines.append(_format_ch_stat_line(ch, st))
+
+    if dead:
+        lines.append(f"\nErişilemeyen / Kapalı ({len(dead)} adet):")
+        lines.append(", ".join(f"@{ch} ({err})" for ch, err in dead[:10]))
+
+    if disabled:
+        lines.append(f"\nOtomatik/elle pasife alınan: {len(disabled)} kanal")
+
+    lines.append("\nYeni kanal eklemek için doğrudan https://t.me/... linkini yapıştır veya /kanaltemizle ile az aktifleri çıkar.")
+    send_tg("\n".join(lines))
+
+
+def _send_coupon_status_report(diag: dict | None, state: dict) -> None:
+    if not diag:
+        send_tg("Kupon taraması henüz çalışmadı.")
+        return
+
+    stats = state.get("tg_channel_stats") or {}
+    active = get_active_tg_channels(state)
+    ranked = sorted(
+        [(int((stats.get(ch) or {}).get("posts_24h", 0)), ch, stats.get(ch) or {}) for ch in active if (stats.get(ch) or {}).get("status") != "dead"],
+        key=lambda x: x[0],
+        reverse=True,
+    )
+    top_lines = "\n".join(_format_ch_stat_line(ch, st) for _, ch, st in ranked[:8]) or "—"
+    err_list = ", ".join((diag.get("err") or [])[:6]) or "Yok"
+    auto_dis = diag.get("auto_disabled") or []
+    dis_note = f"\n• Otomatik pasife alınan kapalı kanallar: {', '.join(auto_dis)}" if auto_dis else ""
+
+    send_tg(
+        f"KUPON & FIRSAT MOTORU DURUMU (Son {MAX_COUPON_AGE_HOURS:g} Saat)\n"
+        f"• Telegram kanalları: {diag.get('tg_ok_channels', 0)}/{diag.get('tg_checked', 0)} erişildi | "
+        f"{diag.get('tg_hot_channels', 0)} kanal 10+/gün aktif\n"
+        f"• Taze Telegram paylaşımı: {diag.get('tg_fresh', 0)} ({diag.get('tg_read', 0)} mesaj okundu)\n"
+        f"• Forum RSS akışları: {diag.get('rss_fresh', 0)} taze konu ({diag.get('rss_read', 0)} konu okundu)\n"
+        f"• Bu turda gönderilen bildirim: {diag.get('sent', 0)}{dis_note}\n\n"
+        f"En aktif kanallar:\n{top_lines}\n\n"
+        f"Erişim hatası olanlar: {err_list}\n"
+        "(Tam kanal listesi için /kanallar, düşük aktifleri temizlemek için /kanaltemizle)"
+    )
 
 
 def main() -> None:
     state = load_state()
     with cffi_requests.Session(impersonate="chrome") as session:
-        requested_list = process_telegram_inbox(session, state)
-        run_scans(session, state)
+        requested_list, requested_coupons, requested_channels = process_telegram_inbox(session, state)
+        coupon_diag = run_scans(session, state)
+        if requested_channels:
+            _send_channels_report(state)
+        if requested_coupons:
+            _send_coupon_status_report(coupon_diag, state)
         if requested_list:
             _send_product_list(state)
     save_state(state)
