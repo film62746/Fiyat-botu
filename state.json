@@ -1,5 +1,5 @@
 {
-  "last_update_id": 534829888,
+  "last_update_id": 534829891,
   "next_id": 3,
   "products": [
     {
@@ -8,14 +8,14 @@
       "search_query": "TEFAL Ingenio UnlimitedOne 6X 12 Parça",
       "trendyol_id": "852687560",
       "target_price": null,
-      "reference_price": 6173.0291,
-      "lowest_price": 6173.029,
-      "last_price": 6173.0294,
+      "reference_price": 16499.001,
+      "lowest_price": 16499.001,
+      "last_price": 16499.001,
       "last_store": "Akakçe",
-      "last_url": "https://www.akakce.com/tencere/en-ucuz-tefal-ingenio-1x-simple-cook-buyuk-ve-tencere-seti-12-parca-2100125537-fiyati,1845354252.html",
+      "last_url": "https://www.akakce.com/tencere/en-ucuz-tefal-titanyum-ingenio-unlimited-6x-12-parca-buyuk-tava-seti-fiyati,757591526.html",
       "coupon_keywords": "tefal, ingenio, unlimitedone, tava",
       "fail_count": 0,
-      "updated_at": "2026-12-06T05:55:35.440857+00:00",
+      "updated_at": "2026-12-06T07:07:56.352234+00:00",
       "uid": "61978a08bb1b",
       "extra_urls": [
         "https://www.trendyol.com/tefal/ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-p-852687560"
@@ -43,7 +43,7 @@
       "ai_note": "",
       "trendyol_id": "1177879161",
       "target_price": null,
-      "reference_price": 18951.5159,
+      "reference_price": 18752.0053,
       "lowest_price": 18752.0053,
       "last_price": 18752.0053,
       "last_store": "Akakçe",
@@ -60,7 +60,7 @@
         "Philips XC8156 10"
       ],
       "queries_optimized": true,
-      "updated_at": "2026-12-06T05:55:40.055869+00:00"
+      "updated_at": "2026-12-06T07:08:31.718974+00:00"
     }
   ],
   "seen_coupons": [
@@ -91,7 +91,73 @@
     "392de36f6b3d6366890de56c0130898fe0a5d9132c8ae4ec81af3408ed68bc48",
     "e69ffad3ab00df70ba94d4ad7ba4faa27f01874e971dd42f99f19a98d6feb8eb"
   ],
-  "ai_offer_cache": {},
-  "ai_cache_version": "v4",
-  "price_schema_version": 2
+  "ai_offer_cache": {
+    "de5bebb77e51d793aad5ecac": {
+      "status": "exact",
+      "reason": "Hedef ürünle birebir aynı 12 parça set"
+    },
+    "695df6b22c17c419febe1273": {
+      "status": "exact",
+      "reason": "Hedef ürünle birebir aynı 12 parça set"
+    },
+    "0b7a74a7f3cce4e91fe1a990": {
+      "status": "reject",
+      "reason": "Tek parça wok tava, set değil"
+    },
+    "a69d352dc3aec37ea5595dbc": {
+      "status": "reject",
+      "reason": "Tek parça tava, set değil"
+    },
+    "3f2376d34958d897b6a4b894": {
+      "status": "reject",
+      "reason": "2'li tava seti, hedef 12 parça"
+    },
+    "8c01accaa85b97b7549132ca": {
+      "status": "reject",
+      "reason": "Tek parça tava, set değil"
+    },
+    "2bf81d833f9a7c3345e4e50a": {
+      "status": "reject",
+      "reason": "Tek parça tencere, 12 parça set değil"
+    },
+    "efa871c82024652f7ca83b74": {
+      "status": "reject",
+      "reason": "Tek parça tava, set değil"
+    },
+    "94c08f2ab65eaee40df197fc": {
+      "status": "exact",
+      "reason": "Birebir aynı model kodu ve ürün"
+    },
+    "8f638f83f12a543d6041c5ed": {
+      "status": "exact",
+      "reason": "Birebir aynı model kodu ve ürün"
+    },
+    "1535b70363d5a649d3b0e5c9": {
+      "status": "reject",
+      "reason": "Farklı ürün türü (ampul)"
+    },
+    "aafe6b6c8e025a68e723b52d": {
+      "status": "reject",
+      "reason": "Farklı ürün türü (led spot)"
+    },
+    "d102132c9b9241b8532a5e9a": {
+      "status": "reject",
+      "reason": "Farklı ürün türü (ampul)"
+    },
+    "330a091f07b58df00168e64c": {
+      "status": "reject",
+      "reason": "Farklı ürün türü (led spot)"
+    },
+    "6db261268e05e42ff1a086b0": {
+      "status": "reject",
+      "reason": "Farklı ürün türü (ampul)"
+    },
+    "93cca53fc14d8807f3d7dc24": {
+      "status": "reject",
+      "reason": "Farklı ürün türü (ampul)"
+    }
+  },
+  "ai_cache_version": "v5",
+  "price_schema_version": 3,
+  "seen_alt_deals": []
 }
