@@ -15,7 +15,7 @@
       "last_url": "https://www.hepsiburada.com/tefal-ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-pm-HBC00006S779P",
       "coupon_keywords": "tefal, ingenio, unlimitedone, tava",
       "fail_count": 0,
-      "updated_at": "2026-12-11T16:17:08.814920+00:00",
+      "updated_at": "2026-12-11T17:56:17.148148+00:00",
       "uid": "61978a08bb1b",
       "extra_urls": [
         "https://www.trendyol.com/tefal/ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-p-852687560"
@@ -60,7 +60,7 @@
         "Philips XC8156 10"
       ],
       "queries_optimized": true,
-      "updated_at": "2026-12-11T16:17:14.531564+00:00"
+      "updated_at": "2026-12-11T17:56:21.858842+00:00"
     },
     {
       "id": 3,
@@ -98,7 +98,7 @@
       "last_store": null,
       "last_url": null,
       "coupon_keywords": "fissler, vitaquick, 6.5, litre, düdüklü, tencere, 3.5 litre, düdüklü tencere",
-      "fail_count": 16
+      "fail_count": 17
     }
   ],
   "seen_coupons": [
@@ -615,7 +615,15 @@
     "92cadb1df75c8e434c30759e0b3767aaf98f2c0dc66c547e3b5865a13b2e3138",
     "7a8e89121016dbcc409b40b7a4299eb469ae688faf41c1a50f08d26e5a2ee35d",
     "32959bd46fb59a480b6494e0e6e8bb3c52fc6c705721516e4380c5d66464f0ec",
-    "b138dec9a9a0fac7b73a97dae9ccb9e13e9029b1ff4634929aea5f907f40efcd"
+    "b138dec9a9a0fac7b73a97dae9ccb9e13e9029b1ff4634929aea5f907f40efcd",
+    "5091eb8d0dc76fa2ab1dbdcbeeb715ff09f89ac84101dfeeeb9d6fdceef83481",
+    "c91ba181da494ea0701cffb6f2467e6055fe386e3ca2a49c4b2ed51d8c6d5c37",
+    "b64a5beb377584f5c2272d8f23476b53b89bd43b5475bb36ce64b0b558d44baa",
+    "66a4d526ec3b00aeaeb0e9f5d403021e9f73647dbeeac185cf467b71c4934966",
+    "a333962a4147e40aa27a22e7d320222771ca7fe654297b5dab09f52cc08fb8a1",
+    "8949e0620ef24f958a949f2c0e520b382f663cb60854fc4c56679d1c432cd51a",
+    "2a27262e3f4aa50833ccb09661621fd189106fbd708ad483c2e94510d3aca2c4",
+    "d527a40d7cb5f364f0660b96f5722c1e25fe94f78139fa017a7319556de20de7"
   ],
   "ai_offer_cache": {
     "d57dca6bc883e49f8e4b0367": {
@@ -918,17 +926,17 @@
       "fail_streak": 0,
       "status": "low",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "indirimbakanligi": {
       "posts_24h": 20,
-      "fresh_2h": 1,
+      "fresh_2h": 5,
       "read": 20,
       "capped": true,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "sicakfirsatlar": {
       "posts_24h": 0,
@@ -976,24 +984,24 @@
       "checked_at": "2026-12-06T08:22:45.153186+00:00"
     },
     "indirimin_kralicelerii": {
-      "posts_24h": 20,
-      "fresh_2h": 10,
-      "read": 20,
-      "capped": true,
+      "posts_24h": 19,
+      "fresh_2h": 15,
+      "read": 19,
+      "capped": false,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "donanimhabersicakfirsatlar": {
       "posts_24h": 20,
-      "fresh_2h": 4,
+      "fresh_2h": 5,
       "read": 20,
       "capped": true,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "amazonfirsatlari": {
       "posts_24h": 0,
@@ -1005,24 +1013,24 @@
       "checked_at": "2026-12-06T08:22:45.153186+00:00"
     },
     "indirimkaplani": {
-      "posts_24h": 6,
-      "fresh_2h": 0,
+      "posts_24h": 8,
+      "fresh_2h": 2,
       "read": 20,
       "capped": false,
       "fail_streak": 0,
       "status": "low",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "indirimdelisi": {
       "posts_24h": 20,
-      "fresh_2h": 4,
+      "fresh_2h": 5,
       "read": 20,
       "capped": true,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "firsatbufirsat": {
       "posts_24h": 0,
@@ -1032,7 +1040,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "indirimvar": {
       "posts_24h": 0,
@@ -1051,7 +1059,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "indirimperisi": {
       "posts_24h": 0,
@@ -1097,7 +1105,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "indirimbulucu": {
       "posts_24h": 0,
@@ -1110,13 +1118,13 @@
     },
     "indirimcanavari": {
       "posts_24h": 20,
-      "fresh_2h": 3,
+      "fresh_2h": 7,
       "read": 20,
       "capped": true,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     },
     "indirimler": {
       "posts_24h": 0,
@@ -1135,28 +1143,28 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-11T16:17:19.261607+00:00"
+      "checked_at": "2026-12-11T17:56:26.692681+00:00"
     }
   },
   "last_coupon_diag": {
     "tg_checked": 11,
     "tg_ok_channels": 11,
     "tg_hot_channels": 5,
-    "tg_read": 162,
-    "tg_fresh": 22,
+    "tg_read": 161,
+    "tg_fresh": 39,
     "rss_read": 0,
     "rss_fresh": 0,
     "ok": [
-      "@firsatyagmuru",
       "@firsatbufirsat",
+      "@firsatyagmuru",
+      "@indirimin_kralicelerii",
       "@kuponavcisi",
-      "@kuponla",
       "@firsatdunyasi",
       "@indirimcanavari",
+      "@kuponla",
       "@indirimkaplani",
-      "@indirimbakanligi",
-      "@indirimin_kralicelerii",
       "@donanimhabersicakfirsatlar",
+      "@indirimbakanligi",
       "@indirimdelisi"
     ],
     "err": [
@@ -1164,8 +1172,8 @@
       "techolay.net:HTTP403"
     ],
     "auto_disabled": [],
-    "ai_checked": 1,
+    "ai_checked": 4,
     "sent": 0,
-    "checked_at": "2026-12-11T16:17:19.261607+00:00"
+    "checked_at": "2026-12-11T17:56:26.692681+00:00"
   }
 }
