@@ -15,7 +15,7 @@
       "last_url": "https://www.hepsiburada.com/tefal-ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-pm-HBC00006S779P",
       "coupon_keywords": "tefal, ingenio, unlimitedone, tava",
       "fail_count": 0,
-      "updated_at": "2026-12-16T20:49:13.995783+00:00",
+      "updated_at": "2026-12-16T21:28:15.003380+00:00",
       "uid": "61978a08bb1b",
       "extra_urls": [
         "https://www.trendyol.com/tefal/ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-p-852687560"
@@ -45,9 +45,9 @@
       "target_price": null,
       "reference_price": 18752.0053,
       "lowest_price": 17478.0,
-      "last_price": 17478.0,
-      "last_store": "Amazon TR",
-      "last_url": "https://www.amazon.com.tr/Kablosuz-Temizlikte-Dola%C5%9Fmas%C4%B1n%C4%B1-XC8156-10/dp/B0GZL5FF59/ref=sr_1_1?dib=eyJ2IjoiMSJ9.nhSHS8SfTm46qkBbWwx0j2bP5v5D08MtPcU_PZq4pCetfUfMtdaSF5jmQ7i-hYzbhsUt9kzF5bsQZNwI70HzLF3l0Logdta1HZj5i24qYCe8jtCJpJk5sJkTyyRA__ROTXFRWVgPiFpDpjMC7cnSN5THXb9vlEMoe9-KQyZcR5yyzfMNieSsKIo_5wHzR-h2YCy6ByvzQnzSfNjkef271A.tDSnqV01bCObipZ9JRMAkeSD7Y-8dEqF57ZBQ9Hygow&dib_tag=se&keywords=Philips+XC8156%2F10&qid=1797454154&sr=8-1",
+      "last_price": 17478.0048,
+      "last_store": "Akakçe",
+      "last_url": "https://www.akakce.com/dikey-supurge/en-ucuz-philips-aqua-8000-serisi-xc8156-10-islak-kuru-sarjli-fiyati,1625882963.html",
       "coupon_keywords": "philips, xc8156, süpürge",
       "fail_count": 0,
       "uid": "6f0abe5dc82d",
@@ -60,7 +60,7 @@
         "Philips XC8156 10"
       ],
       "queries_optimized": true,
-      "updated_at": "2026-12-16T20:49:20.027043+00:00"
+      "updated_at": "2026-12-16T21:28:18.369599+00:00"
     },
     {
       "id": 3,
@@ -98,7 +98,7 @@
       "last_store": null,
       "last_url": null,
       "coupon_keywords": "fissler, vitaquick, 6.5, litre, düdüklü, tencere, 3.5 litre, düdüklü tencere",
-      "fail_count": 107
+      "fail_count": 108
     }
   ],
   "seen_coupons": [
@@ -1183,6 +1183,10 @@
     "4b29cdccaa8f7e0357bd1beb": {
       "status": "reject",
       "reason": "Farklı model, XC7155/10 dikey süpürge."
+    },
+    "3f5e55fd0a34c42a40198d92": {
+      "status": "reject",
+      "reason": "Farklı kapasite, 3.5 lt ürün eşleşmiyor"
     }
   },
   "ai_cache_version": "v6",
@@ -1231,17 +1235,17 @@
       "fail_streak": 0,
       "status": "low",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "indirimbakanligi": {
       "posts_24h": 20,
-      "fresh_2h": 0,
+      "fresh_2h": 1,
       "read": 20,
       "capped": true,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "sicakfirsatlar": {
       "posts_24h": 0,
@@ -1296,17 +1300,17 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "donanimhabersicakfirsatlar": {
       "posts_24h": 20,
-      "fresh_2h": 5,
+      "fresh_2h": 4,
       "read": 20,
       "capped": true,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "amazonfirsatlari": {
       "posts_24h": 0,
@@ -1325,17 +1329,17 @@
       "fail_streak": 0,
       "status": "low",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "indirimdelisi": {
       "posts_24h": 20,
-      "fresh_2h": 5,
+      "fresh_2h": 4,
       "read": 20,
       "capped": true,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "firsatbufirsat": {
       "posts_24h": 0,
@@ -1345,7 +1349,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "indirimvar": {
       "posts_24h": 0,
@@ -1364,7 +1368,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "indirimperisi": {
       "posts_24h": 0,
@@ -1410,7 +1414,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "indirimbulucu": {
       "posts_24h": 0,
@@ -1423,13 +1427,13 @@
     },
     "indirimcanavari": {
       "posts_24h": 20,
-      "fresh_2h": 2,
+      "fresh_2h": 1,
       "read": 20,
       "capped": true,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     },
     "indirimler": {
       "posts_24h": 0,
@@ -1448,7 +1452,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-16T20:49:24.123062+00:00"
+      "checked_at": "2026-12-16T21:28:28.384956+00:00"
     }
   },
   "last_coupon_diag": {
@@ -1456,20 +1460,20 @@
     "tg_ok_channels": 11,
     "tg_hot_channels": 4,
     "tg_read": 162,
-    "tg_fresh": 12,
+    "tg_fresh": 10,
     "rss_read": 0,
     "rss_fresh": 0,
     "ok": [
-      "@firsatbufirsat",
       "@firsatyagmuru",
+      "@firsatbufirsat",
       "@kuponavcisi",
       "@firsatdunyasi",
       "@kuponla",
       "@indirimkaplani",
-      "@indirimin_kralicelerii",
       "@indirimcanavari",
       "@indirimbakanligi",
       "@donanimhabersicakfirsatlar",
+      "@indirimin_kralicelerii",
       "@indirimdelisi"
     ],
     "err": [
@@ -1479,6 +1483,6 @@
     "auto_disabled": [],
     "ai_checked": 0,
     "sent": 0,
-    "checked_at": "2026-12-16T20:49:24.123062+00:00"
+    "checked_at": "2026-12-16T21:28:28.384956+00:00"
   }
 }
