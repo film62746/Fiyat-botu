@@ -15,7 +15,7 @@
       "last_url": "https://www.hepsiburada.com/tefal-ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-pm-HBC00006S779P",
       "coupon_keywords": "tefal, ingenio, unlimitedone, tava",
       "fail_count": 0,
-      "updated_at": "2026-12-19T05:54:56.049962+00:00",
+      "updated_at": "2026-12-19T06:43:50.071155+00:00",
       "uid": "61978a08bb1b",
       "extra_urls": [
         "https://www.trendyol.com/tefal/ingenio-unlimitedone-6x-buyuk-tava-tencere-seti-12-parca-p-852687560"
@@ -47,7 +47,7 @@
       "lowest_price": 17478.0,
       "last_price": 17478.0,
       "last_store": "Amazon TR",
-      "last_url": "https://www.amazon.com.tr/Kablosuz-Temizlikte-Dola%C5%9Fmas%C4%B1n%C4%B1-XC8156-10/dp/B0GZL5FF59/ref=sr_1_1?dib=eyJ2IjoiMSJ9.nhSHS8SfTm46qkBbWwx0j2bP5v5D08MtPcU_PZq4pCfqWzkJSCvcImOatA2fNwWgJ1IYPwjVof1fwgZ570r0RFmGqqL1sRLw4psO3lbQB92eEwXRY7n96V8X8uQuuF-eNGZSYgAlgtwC2--T0qPDEY7dFMA1Ti4rM9h9UB-XN2gyHnDP6KYHx28MAvbRb72HrB_E7BBF8HhkI5bf8cC56cQ_CovW86oj17-kBn3ieb0.-O1n1n8a2i3KJhjZ2z484UOdW8GsbC5caAL2Qm4Fbls&dib_tag=se&keywords=Philips+XC8156%2F10&qid=1797659696&sr=8-1",
+      "last_url": "https://www.amazon.com.tr/Kablosuz-Temizlikte-Dola%C5%9Fmas%C4%B1n%C4%B1-XC8156-10/dp/B0GZL5FF59/ref=sr_1_1?dib=eyJ2IjoiMSJ9.nhSHS8SfTm46qkBbWwx0j2bP5v5D08MtPcU_PZq4pCe527Lc1idn6yQ-DdDpez__fqKXKJKLmjfO_EdWU3dIsS4Ud5JDJ8JS-RvxhGeAEPHzaRf741VRSJ4xhS3cldnkuQR8zmT4eE5xDaX2fO4R9tdw6hVxTbnadaJ4itWbhGEFIzjcIPTqY3UCDBrrIbkvZ1Yi8ApO0XWihHwviX2ANmvIMDAY8PzgEUBVLdVMbWp0R4xPbca4QT4-Suy7--mvpyIw7Q6iVZzILSHgCotk9gnVlrYsYbrWcXqp5z2RmSI.P72ywKV1qQyVzS0cAay9EVNQ24_yyYod-ktaSsWkVrk&dib_tag=se&keywords=Philips+XC8156%2F10&qid=1797662630&sr=8-1",
       "coupon_keywords": "philips, xc8156, süpürge",
       "fail_count": 0,
       "uid": "6f0abe5dc82d",
@@ -60,7 +60,7 @@
         "Philips XC8156 10"
       ],
       "queries_optimized": true,
-      "updated_at": "2026-12-19T05:55:00.519909+00:00"
+      "updated_at": "2026-12-19T06:43:54.441220+00:00"
     },
     {
       "id": 3,
@@ -98,7 +98,7 @@
       "last_store": null,
       "last_url": null,
       "coupon_keywords": "fissler, vitaquick, 6.5, litre, düdüklü, tencere, 3.5 litre, düdüklü tencere",
-      "fail_count": 181
+      "fail_count": 182
     }
   ],
   "seen_coupons": [
@@ -1303,7 +1303,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "indirimbakanligi": {
       "posts_24h": 20,
@@ -1313,7 +1313,7 @@
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "sicakfirsatlar": {
       "posts_24h": 0,
@@ -1368,7 +1368,7 @@
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "donanimhabersicakfirsatlar": {
       "posts_24h": 20,
@@ -1378,7 +1378,7 @@
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "amazonfirsatlari": {
       "posts_24h": 0,
@@ -1397,7 +1397,7 @@
       "fail_streak": 0,
       "status": "low",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "indirimdelisi": {
       "posts_24h": 20,
@@ -1407,7 +1407,7 @@
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "firsatbufirsat": {
       "posts_24h": 0,
@@ -1417,7 +1417,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "indirimvar": {
       "posts_24h": 0,
@@ -1436,7 +1436,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "indirimperisi": {
       "posts_24h": 0,
@@ -1482,7 +1482,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "indirimbulucu": {
       "posts_24h": 0,
@@ -1495,13 +1495,13 @@
     },
     "indirimcanavari": {
       "posts_24h": 20,
-      "fresh_2h": 0,
+      "fresh_2h": 2,
       "read": 20,
       "capped": true,
       "fail_streak": 0,
       "status": "hot",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     },
     "indirimler": {
       "posts_24h": 0,
@@ -1520,7 +1520,7 @@
       "fail_streak": 0,
       "status": "idle",
       "error": "",
-      "checked_at": "2026-12-19T05:55:04.758033+00:00"
+      "checked_at": "2026-12-19T06:43:58.797557+00:00"
     }
   },
   "last_coupon_diag": {
@@ -1528,21 +1528,21 @@
     "tg_ok_channels": 11,
     "tg_hot_channels": 5,
     "tg_read": 162,
-    "tg_fresh": 1,
+    "tg_fresh": 3,
     "rss_read": 0,
     "rss_fresh": 0,
     "ok": [
+      "@firsatyagmuru",
       "@firsatbufirsat",
       "@kuponavcisi",
       "@firsatdunyasi",
-      "@kuponla",
-      "@indirimbakanligi",
-      "@indirimin_kralicelerii",
-      "@indirimkaplani",
-      "@indirimcanavari",
       "@donanimhabersicakfirsatlar",
-      "@firsatyagmuru",
-      "@indirimdelisi"
+      "@indirimin_kralicelerii",
+      "@indirimcanavari",
+      "@kuponla",
+      "@indirimdelisi",
+      "@indirimkaplani",
+      "@indirimbakanligi"
     ],
     "err": [
       "forum.donanimarsivi.com:HTTP403",
@@ -1551,6 +1551,6 @@
     "auto_disabled": [],
     "ai_checked": 0,
     "sent": 0,
-    "checked_at": "2026-12-19T05:55:04.758033+00:00"
+    "checked_at": "2026-12-19T06:43:58.797557+00:00"
   }
 }
